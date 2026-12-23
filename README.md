@@ -117,6 +117,20 @@ you save the raw JSON that Costco returned, which helps when reporting a breakag
 Receipt sync only runs when you tap it (it needs your signed-in session). Background sync covers
 deals and matching, and reminds you to sync receipts if it has been a while.
 
+## Troubleshooting Costco sync
+
+- **"You're not signed in yet" while you are clearly signed in**: fixed in 1.0.1. The importer no
+  longer relies on a single storage key. It scans the page's storage for the Costco session (including
+  Microsoft sign-in caches), reuses the headers the Costco site itself sends, and if needed opens
+  Orders and Purchases for a moment to pick them up.
+- **"You're signed in, but Costco Price Watch couldn't read your Costco session"**: tap **Copy
+  diagnostics** (in the error banner or the sync screen's menu) and send the text to the developer.
+  Diagnostics contain only page paths, storage key names, which strategies ran, HTTP status codes and
+  short error messages, plus app and WebView versions. They never include tokens, cookie values, your
+  email or your name.
+- **Session expired**: sign in again in the sync screen, then tap Import receipts.
+- **Still stuck**: you can always import a receipts `.json` file from the Receipts tab.
+
 ## Privacy
 
 - Everything (receipts, deals, history, settings) is stored **only on your phone** in a local

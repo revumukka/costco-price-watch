@@ -20,6 +20,10 @@
         android:theme="@style/Theme.CostcoPriceWatch"
         tools:targetApi="36">
 
+        <meta-data
+            android:name="github_repo"
+            android:value="revumukka/costco-price-watch" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation"

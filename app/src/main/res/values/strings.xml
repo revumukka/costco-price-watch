@@ -191,6 +191,7 @@
     <string name="action_sync_again">Sync again</string>
     <string name="action_see_adjustments">See adjustments</string>
     <string name="action_try_again">Try again</string>
+    <string name="action_copy_diagnostics">Copy diagnostics</string>
 
     <!-- Notifications -->
     <string name="channel_adjustments">Price adjustments</string>

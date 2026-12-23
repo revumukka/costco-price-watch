@@ -17,6 +17,13 @@ class BridgeProtocolTest {
     assertEquals(BridgeMessage.Error("AUTH_EXPIRED: x"), BridgeProtocol.parse("""{"type":"error","message":"AUTH_EXPIRED: x"}"""))
     val receipts = BridgeProtocol.parse("""{"type":"receipts","receipts":[{"a":1},{"b":2}]}""") as BridgeMessage.Receipts
     assertEquals(2, receipts.receipts.size)
+    assertEquals(
+      BridgeMessage.Navigate("https://www.costco.com/myaccount/#/app/x/ordersandpurchases"),
+      BridgeProtocol.parse("""{"type":"navigate","url":"https://www.costco.com/myaccount/#/app/x/ordersandpurchases"}"""),
+    )
+    // Navigation is only ever allowed within www.costco.com
+    assertNull(BridgeProtocol.parse("""{"type":"navigate","url":"https://evil.example.com/"}"""))
+    assertTrue(BridgeProtocol.parse("""{"type":"diag","data":{"strategies":["storage"]}}""") is BridgeMessage.Diag)
     assertNull(BridgeProtocol.parse("not json"))
     assertNull(BridgeProtocol.parse("""{"type":"unknown"}"""))
   }
@@ -39,16 +46,38 @@ class BridgeProtocolTest {
     assertTrue(BridgeProtocol.friendlyError("AUTH_EXPIRED: 401").contains("expired"))
     assertTrue(BridgeProtocol.friendlyError("SHAPE: missing").contains(".json"))
     assertTrue(BridgeProtocol.friendlyError("TypeError: Failed to fetch").contains("connection"))
+    assertEquals(BridgeProtocol.NO_SESSION_MESSAGE, BridgeProtocol.friendlyError("NO_SESSION: rejected (HTTP 401)"))
+    assertTrue(BridgeProtocol.NO_SESSION_MESSAGE.contains("Copy diagnostics"))
+  }
+
+  @Test
+  fun `session probe only reports signed in for real signed-in pages`() {
+    assertTrue(BridgeProtocol.probeSaysSignedIn("\"in\""))
+    assertFalse(BridgeProtocol.probeSaysSignedIn("\"out\""))
+    assertFalse(BridgeProtocol.probeSaysSignedIn("\"unknown\""))
+    assertFalse(BridgeProtocol.probeSaysSignedIn(null))
+    assertFalse(BridgeProtocol.SESSION_PROBE.contains("idToken"))
   }
 
   @Test
   fun `importer script placeholder is filled and clamped`() {
     val template = File("src/main/assets/costco_receipts.js").readText()
     assertTrue(template.contains("__LOOKBACK_MONTHS__"))
-    val script = BridgeProtocol.script(template, 99)
+    assertTrue(template.contains("__ATTEMPT__"))
+    val script = BridgeProtocol.script(template, 99, attempt = 2)
     assertFalse(script.contains("__LOOKBACK_MONTHS__"))
+    assertFalse(script.contains("__ATTEMPT__"))
+    assertTrue(script.contains("var ATTEMPT = 2;"))
     assertTrue(script.contains("var LOOKBACK_MONTHS = 24;"))
     assertTrue(script.contains("ecom-api.costco.com/ebusiness/order/v1/orders/graphql"))
     assertTrue(script.contains("receiptsWithCounts"))
+  }
+
+  @Test
+  fun `capture script only records costco hosts and never posts values`() {
+    val capture = File("src/main/assets/costco_capture.js").readText()
+    assertTrue(capture.contains("costco-x-authorization"))
+    assertTrue(capture.contains(".costco.com"))
+    assertFalse(capture.contains("postMessage"))
   }
 }

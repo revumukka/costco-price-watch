@@ -4,14 +4,26 @@
  *
  * It calls the same GraphQL endpoint the costco.com "Orders & Purchases" page uses:
  *   POST https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql
- *   headers: costco-x-authorization: Bearer <localStorage.idToken>,
- *            costco-x-wcs-clientId: <localStorage.clientID>, client-identifier, costco.env, costco.service
+ *   headers: costco-x-authorization: Bearer <id token>, costco-x-wcs-clientId, client-identifier,
+ *            costco.env, costco.service
+ *
+ * Session discovery is layered, because Costco has moved its session around over time:
+ *   1. storage: scan every localStorage / sessionStorage key (and readable cookies) for JWTs, raw or
+ *      nested in JSON (MSAL / Azure AD B2C cache entries with credentialType + secret); pick a
+ *      non-expired Costco / B2C token, preferring id tokens like the original scripts.
+ *   2. captured: headers the site itself sent, recorded by costco_capture.js (document-start script).
+ *   3. navigate: if the page looks signed in but nothing was found, ask the app to open Orders &
+ *      Purchases (link read from the page), then wait up to 20 s for the site's own API call.
+ *   4. cookie: last resort, call the endpoint with credentials: 'include' and no bearer.
+ * Signed-out is only reported when the page shows signed-out cues (sign-in form, LogonForm URL,
+ * "Sign In / Register" in the header). Privacy-safe diagnostics (key names only, never values) are
+ * posted with every result.
  *   query:   receiptsWithCounts(startDate, endDate, documentType: "all", documentSubType: "all")
  *            (falls back to the legacy receipts(startDate, endDate) query)
  *   detail:  receiptsWithCounts(barcode, documentType: "warehouse") when a list entry has no items
  *
  * Results are posted back to the app with CostcoPriceWatchBridge.postMessage(JSON).
- * Placeholders replaced by the app: __LOOKBACK_MONTHS__
+ * Placeholders replaced by the app: __LOOKBACK_MONTHS__, __ATTEMPT__
  */
 (function () {
   'use strict';
@@ -24,6 +36,8 @@
   window.__cpwImportRunning = true;
 
   var LOOKBACK_MONTHS = __LOOKBACK_MONTHS__;
+  var ATTEMPT = __ATTEMPT__;
+  var DEFAULT_ORDERS_URL = 'https://www.costco.com/myaccount/#/app/4900eb1f-0c10-4bd9-99c3-c59e6c1ecebf/ordersandpurchases';
   var ENDPOINT = 'https://ecom-api.costco.com/ebusiness/order/v1/orders/graphql';
   var CLIENT_IDENTIFIER = '481b1aec-aa3b-454b-b81b-48187e28f205';
   var NON_MERCH = /gas|fuel|car\s*wash/i;
@@ -50,8 +64,182 @@
       ? d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
       : pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + '/' + d.getFullYear();
   }
-  function readToken() {
-    try { return localStorage.getItem('idToken') || sessionStorage.getItem('idToken'); } catch (e) { return null; }
+  /* ---------- diagnostics (names and metadata only, never token or cookie values) ---------- */
+  var diag = {
+    path: (function () { try { return location.pathname + (location.hash ? '#' + location.hash.split('?')[0].slice(1, 80) : ''); } catch (e) { return ''; } })(),
+    attempt: ATTEMPT,
+    captureInstalled: !!window.__cpwCaptureInstalled,
+    capturedHeaders: [],
+    storage: [],
+    strategies: [],
+    signedOutCues: [],
+    http: [],
+    graphqlErrors: []
+  };
+  function sendDiag() { post({ type: 'diag', data: diag }); }
+  function redactKey(k) {
+    return String(k)
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
+      .replace(/[A-Za-z0-9_.@-]{24,}/g, '<id>')
+      .slice(0, 120);
+  }
+
+  /* ---------- 1. storage discovery ---------- */
+  var JWT_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$/;
+  function b64urlDecode(s) {
+    s = String(s).replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) { s += '='; }
+    try { return decodeURIComponent(escape(atob(s))); } catch (e) {
+      try { return atob(s); } catch (e2) { return null; }
+    }
+  }
+  function jwtPayload(token) {
+    var parts = String(token).split('.');
+    if (parts.length !== 3) { return null; }
+    var json = b64urlDecode(parts[1]);
+    if (!json) { return null; }
+    try { var p = JSON.parse(json); return p && typeof p === 'object' ? p : null; } catch (e) { return null; }
+  }
+  function audOf(p) { return Array.isArray(p.aud) ? p.aud[0] : p.aud; }
+  function safeGet(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
+
+  function collectCandidates() {
+    var cands = [];
+    var msalClientId = '';
+    function add(token, keyName, kind, clientId, entry) {
+      var payload = jwtPayload(token);
+      if (!payload) { return; }
+      entry.jwt = true;
+      entry.iss = String(payload.iss || '').slice(0, 120);
+      entry.aud = String(audOf(payload) || '').slice(0, 80);
+      entry.exp = payload.exp || null;
+      if (payload.exp && payload.exp * 1000 < Date.now() + 60000) { entry.expired = true; return; }
+      var origin = (String(payload.iss || '') + ' ' + String(audOf(payload) || '')).toLowerCase();
+      var looksCostco = origin.indexOf('costco') >= 0 || origin.indexOf('b2clogin') >= 0 || /idtoken/i.test(keyName);
+      if (!looksCostco && !/idtoken|accesstoken/i.test(kind)) { return; }
+      var score = 0;
+      if (keyName === 'idToken') { score = 5; } else if (/idtoken/i.test(kind)) { score = 4; } else if (/idtoken/i.test(keyName)) { score = 3; } else if (/accesstoken/i.test(kind)) { score = 1; }
+      cands.push({ token: token, payload: payload, score: score, clientId: clientId || '' });
+    }
+    function walk(value, keyName, depth, ctx, entry) {
+      if (depth > 6 || value === null || value === undefined) { return; }
+      if (typeof value === 'string') {
+        var v = value.trim();
+        if (v.indexOf('Bearer ') === 0) { v = v.slice(7); }
+        if (JWT_RE.test(v)) { add(v, keyName, ctx.kind, ctx.clientId, entry); return; }
+        if (v.length > 20 && (v[0] === '{' || v[0] === '[')) {
+          try { walk(JSON.parse(v), keyName, depth + 1, ctx, entry); } catch (e) { /* not JSON */ }
+        }
+        return;
+      }
+      if (Array.isArray(value)) { value.forEach(function (x) { walk(x, keyName, depth + 1, ctx, entry); }); return; }
+      if (typeof value === 'object') {
+        var kind = value.credentialType ? String(value.credentialType) : ctx.kind;
+        var cid = value.clientId || value.client_id || ctx.clientId;
+        if (value.credentialType && value.clientId && !msalClientId) { msalClientId = String(value.clientId); entry.msal = true; }
+        Object.keys(value).forEach(function (k) { walk(value[k], keyName, depth + 1, { kind: kind, clientId: cid }, entry); });
+      }
+    }
+    [['localStorage', function () { return localStorage; }], ['sessionStorage', function () { return sessionStorage; }]].forEach(function (pair) {
+      try {
+        var store = pair[1]();
+        for (var i = 0; i < store.length; i++) {
+          var key = store.key(i);
+          var entry = { store: pair[0], key: redactKey(key), jwt: false };
+          diag.storage.push(entry);
+          walk(store.getItem(key), key, 0, { kind: '', clientId: '' }, entry);
+        }
+      } catch (e) { diag.storage.push({ store: pair[0], error: String(e && e.name || e).slice(0, 40) }); }
+    });
+    try {
+      String(document.cookie || '').split(';').forEach(function (c) {
+        var i = c.indexOf('=');
+        if (i <= 0) { return; }
+        var name = c.slice(0, i).trim();
+        var value = c.slice(i + 1).trim();
+        try { value = decodeURIComponent(value); } catch (e) { /* keep raw */ }
+        var entry = { store: 'cookie', key: redactKey(name), jwt: false };
+        walk(value, name, 0, { kind: '', clientId: '' }, entry);
+        if (entry.jwt) { diag.storage.push(entry); }
+      });
+    } catch (e) { /* cookies unavailable */ }
+    cands.sort(function (a, b) { return (b.score - a.score) || ((b.payload.exp || 0) - (a.payload.exp || 0)); });
+    return { best: cands[0] || null, msalClientId: msalClientId };
+  }
+
+  function storageSession() {
+    var found = collectCandidates();
+    if (!found.best) { return null; }
+    var clientId = safeGet('clientID') || found.best.clientId || found.msalClientId || String(audOf(found.best.payload) || '');
+    return { auth: 'Bearer ' + found.best.token, clientId: clientId, source: 'storage' };
+  }
+
+  /* ---------- 2. headers captured from the site's own requests ---------- */
+  function capturedSession() {
+    var cap = window.__cpwCaptured;
+    if (!cap || !cap.headers) { return null; }
+    diag.capturedHeaders = Object.keys(cap.headers);
+    var auth = cap.headers['costco-x-authorization'];
+    if (!auth) { return null; }
+    return {
+      auth: auth,
+      clientId: cap.headers['costco-x-wcs-clientid'] || safeGet('clientID'),
+      identifier: cap.headers['client-identifier'],
+      env: cap.headers['costco.env'],
+      service: cap.headers['costco.service'],
+      source: 'captured'
+    };
+  }
+
+  /* ---------- signed-out cues and the Orders link ---------- */
+  function signedOutCues() {
+    var cues = [];
+    try {
+      var path = String(location.pathname || '').toLowerCase();
+      if (/logonform|\/login|\/signin/.test(path)) { cues.push('url'); }
+      if (document.querySelector && document.querySelector('input[type="password"]')) { cues.push('password-field'); }
+      var text = String((document.body && document.body.innerText) || '').slice(0, 20000);
+      if (/sign\s*in\s*\/\s*register/i.test(text)) { cues.push('sign-in-register'); }
+    } catch (e) { /* ignore */ }
+    return cues;
+  }
+  function ordersLink() {
+    try {
+      var links = document.querySelectorAll ? document.querySelectorAll('a[href]') : [];
+      for (var i = 0; i < links.length; i++) {
+        var href = links[i].href || links[i].getAttribute('href') || '';
+        if (/ordersandpurchases|orderstatuscmd/i.test(href)) { return href; }
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  var session = null;
+  async function resolveSession() {
+    session = storageSession();
+    if (session) { diag.strategies.push('storage'); return true; }
+    session = capturedSession();
+    if (session) { diag.strategies.push('captured'); return true; }
+    diag.signedOutCues = signedOutCues();
+    if (diag.signedOutCues.length) {
+      throw new Error('NOT_SIGNED_IN: No Costco session was found on this page. Please sign in first.');
+    }
+    if (ATTEMPT < 2) {
+      diag.strategies.push('navigate');
+      post({ type: 'navigate', url: ordersLink() || DEFAULT_ORDERS_URL });
+      return false;
+    }
+    diag.strategies.push('wait-capture');
+    for (var waited = 0; waited <= 20000; waited += 1000) {
+      session = capturedSession() || storageSession();
+      if (session) { diag.strategies.push(session.source); return true; }
+      if (waited % 5000 === 0) { post({ type: 'progress', message: 'Waiting for Costco to load your orders…' }); }
+      await sleep(1000);
+    }
+    diag.strategies.push('cookie');
+    session = { auth: null, clientId: safeGet('clientID'), source: 'cookie' };
+    credentialsMode = 'include';
+    return true;
   }
   function selection(fields) {
     return fields.receipt.join(' ') + (fields.item.length ? ' itemArray { ' + fields.item.join(' ') + ' }' : '');
@@ -71,22 +259,15 @@
   }
 
   async function gql(query, variables) {
-    var token = readToken();
-    if (!token) { throw new Error('NOT_SIGNED_IN: No Costco session was found on this page. Please sign in first.'); }
-    var clientId = '';
-    try { clientId = localStorage.getItem('clientID') || ''; } catch (e) { clientId = ''; }
-    var init = {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json-patch+json',
-        'Costco.Env': 'ecom',
-        'Costco.Service': 'restOrders',
-        'Costco-X-Wcs-Clientid': clientId,
-        'Client-Identifier': CLIENT_IDENTIFIER,
-        'Costco-X-Authorization': 'Bearer ' + token
-      },
-      body: JSON.stringify({ query: query, variables: variables })
+    var headers = {
+      'Content-Type': 'application/json-patch+json',
+      'Costco.Env': session.env || 'ecom',
+      'Costco.Service': session.service || 'restOrders',
+      'Costco-X-Wcs-Clientid': session.clientId || '',
+      'Client-Identifier': session.identifier || CLIENT_IDENTIFIER
     };
+    if (session.auth) { headers['Costco-X-Authorization'] = session.auth; }
+    var init = { method: 'POST', headers: headers, body: JSON.stringify({ query: query, variables: variables }) };
     if (credentialsMode) { init.credentials = credentialsMode; }
     var resp;
     try {
@@ -99,7 +280,15 @@
       }
       throw netErr;
     }
+    if (diag.http.length < 40) { diag.http.push(resp.status); }
     if (resp.status === 401 || resp.status === 403) {
+      if (session.source === 'storage') {
+        var captured = capturedSession();
+        if (captured && captured.auth !== session.auth) { session = captured; diag.strategies.push('captured-after-' + resp.status); return gql(query, variables); }
+      }
+      if (session.source === 'cookie') {
+        throw new Error('NO_SESSION: The page looks signed in, but Costco rejected the request (HTTP ' + resp.status + ').');
+      }
       throw new Error('AUTH_EXPIRED: Costco did not accept the session (HTTP ' + resp.status + '). Please sign in again.');
     }
     var text = await resp.text();
@@ -127,6 +316,7 @@
         var j = fields.item.indexOf(f);
         if (j >= 0) { fields.item.splice(j, 1); removed = true; }
       });
+      json.errors.forEach(function (x) { if (diag.graphqlErrors.length < 10) { diag.graphqlErrors.push(String((x && x.message) || '').slice(0, 200)); } });
       if (!removed) {
         var hasData = json.data && Object.keys(json.data).some(function (k) { return json.data[k]; });
         if (hasData) { return json; }
@@ -149,7 +339,7 @@
         return rwc.receipts;
       } catch (e) {
         var msg = String((e && e.message) || e);
-        if (/NOT_SIGNED_IN|AUTH_EXPIRED/.test(msg)) { throw e; }
+        if (/NOT_SIGNED_IN|AUTH_EXPIRED|NO_SESSION/.test(msg)) { throw e; }
         if (!useIso && /date/i.test(msg)) {
           useIso = true;
           post({ type: 'log', message: 'Retrying with ISO dates: ' + msg.slice(0, 120) });
@@ -182,7 +372,8 @@
     var seen = {};
     var detailFailures = 0;
     try {
-      if (!readToken()) { throw new Error('NOT_SIGNED_IN: No Costco session was found on this page. Please sign in first.'); }
+      post({ type: 'progress', message: 'Checking your Costco session…' });
+      if (!(await resolveSession())) { sendDiag(); return; }
       var now = new Date();
       for (var i = 0; i < LOOKBACK_MONTHS; i++) {
         var end = new Date(now.getFullYear(), now.getMonth() - i, now.getDate());
@@ -212,9 +403,15 @@
         if (batch.length) { post({ type: 'receipts', receipts: batch }); }
         await sleep(300);
       }
+      sendDiag();
       post({ type: 'done', count: total, mode: mode, dateFormat: useIso ? 'iso' : 'us', detailFailures: detailFailures });
     } catch (e) {
-      post({ type: 'error', message: String((e && e.message) || e), partialCount: total });
+      var message = String((e && e.message) || e);
+      if (session && session.source === 'cookie' && !/^(NO_SESSION|NOT_SIGNED_IN)/.test(message)) {
+        message = 'NO_SESSION: The page looks signed in, but the session could not be used (' + message.slice(0, 160) + ')';
+      }
+      sendDiag();
+      post({ type: 'error', message: message, partialCount: total });
     } finally {
       window.__cpwImportRunning = false;
     }

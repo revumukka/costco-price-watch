@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.Clock
 import java.time.Instant
 import javax.inject.Inject
@@ -64,16 +65,35 @@ class CostcoSyncViewModel
     private val scripts = Channel<String>(Channel.CONFLATED)
     val scriptFlow = scripts.receiveAsFlow()
 
+    /** One-shot navigation requests (open Orders & Purchases so the site makes its own API call). */
+    private val navigations = Channel<String>(Channel.CONFLATED)
+    val navigationFlow = navigations.receiveAsFlow()
+
+    private var retryAfterNavigation = false
+    private var lastDiag: JsonElement? = null
+    private val logLines = ArrayDeque<String>()
+
     private val collected = mutableListOf<JsonElement>()
     private var lastExport: String? = null
     private var lastMessageAt = 0L
     private var watchdog: Job? = null
 
+    /** [pageLoaded] is true for real page loads / history changes, false for the periodic session probe. */
     fun onPage(
       host: String?,
       signedIn: Boolean,
+      pageLoaded: Boolean = false,
     ) {
       _state.update { it.copy(onCostcoHost = host == BridgeProtocol.ALLOWED_HOST, signedIn = signedIn) }
+      if (pageLoaded && retryAfterNavigation && host == BridgeProtocol.ALLOWED_HOST && _state.value.phase is SyncPhase.Importing) {
+        retryAfterNavigation = false
+        viewModelScope.launch {
+          lastMessageAt = System.currentTimeMillis()
+          delay(NAVIGATION_SETTLE_MS) // let the Orders page start its own API calls
+          val template = documents.asset("costco_receipts.js")
+          scripts.send(BridgeProtocol.script(template, settings.current().receiptLookbackMonths, attempt = 2))
+        }
+      }
     }
 
     fun startImport() {
@@ -81,6 +101,8 @@ class CostcoSyncViewModel
       if (phase is SyncPhase.Importing) return
       viewModelScope.launch {
         collected.clear()
+        retryAfterNavigation = false
+        lastDiag = null
         _state.update { it.copy(phase = SyncPhase.Importing("Starting…", null), received = 0, log = emptyList()) }
         val template = documents.asset("costco_receipts.js")
         lastMessageAt = 0L
@@ -131,7 +153,17 @@ class CostcoSyncViewModel
           collected += msg.receipts
           _state.update { it.copy(received = collected.size) }
         }
-        is BridgeMessage.Log -> _state.update { it.copy(log = (it.log + msg.message).takeLast(20)) }
+        is BridgeMessage.Log -> {
+          logLines.addLast(msg.message.take(200))
+          while (logLines.size > 20) logLines.removeFirst()
+          _state.update { it.copy(log = (it.log + msg.message).takeLast(20)) }
+        }
+        is BridgeMessage.Diag -> lastDiag = msg.data
+        is BridgeMessage.Navigate -> {
+          retryAfterNavigation = true
+          _state.update { it.copy(phase = SyncPhase.Importing("Opening your Costco orders…", null)) }
+          viewModelScope.launch { navigations.send(msg.url) }
+        }
         is BridgeMessage.Error -> {
           // Keep whatever arrived before the failure so the user does not lose it.
           if (collected.isNotEmpty()) {
@@ -179,10 +211,34 @@ class CostcoSyncViewModel
       _state.update { it.copy(phase = SyncPhase.Browsing, hasRawExport = false) }
     }
 
+    /**
+     * Privacy-safe diagnostics for bug reports: storage key names (no values), which strategies ran,
+     * HTTP codes, GraphQL error snippets, app and WebView versions. Never tokens, cookies, email or names.
+     */
+    fun diagnostics(
+      appVersion: String,
+      webViewVersion: String,
+      features: Map<String, Boolean>,
+    ): String =
+      kotlinx.serialization.json
+        .buildJsonObject {
+          put("app", JsonPrimitive(appVersion))
+          put("webView", JsonPrimitive(webViewVersion))
+          put("android", JsonPrimitive(android.os.Build.VERSION.SDK_INT))
+          put("features", kotlinx.serialization.json.JsonObject(features.mapValues { JsonPrimitive(it.value) }))
+          put("phase", JsonPrimitive(_state.value.phase.javaClass.simpleName))
+          put("onCostcoHost", JsonPrimitive(_state.value.onCostcoHost))
+          put("pageLooksSignedIn", JsonPrimitive(_state.value.signedIn))
+          put("receiptsReceived", JsonPrimitive(_state.value.received))
+          put("importer", lastDiag ?: JsonPrimitive("none yet (run Import receipts first)"))
+          put("log", kotlinx.serialization.json.JsonArray(logLines.map { JsonPrimitive(it) }))
+        }.toString()
+
     private companion object {
+      const val NAVIGATION_SETTLE_MS = 2_500L
       const val WATCHDOG_TICK_MS = 2_000L
       const val FIRST_MESSAGE_TIMEOUT_MS = 20_000L
-      const val INACTIVITY_TIMEOUT_MS = 90_000L
+      const val INACTIVITY_TIMEOUT_MS = 120_000L
     }
 
     /** Saves the raw JSON from the last sync (handy when Costco changes its format). */

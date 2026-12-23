@@ -34,6 +34,16 @@ sealed interface BridgeMessage {
   data class Error(
     val message: String,
   ) : BridgeMessage
+
+  /** The page looks signed in but no session was readable: open Orders & Purchases and retry. */
+  data class Navigate(
+    val url: String,
+  ) : BridgeMessage
+
+  /** Privacy-safe diagnostics (storage key names, strategies, HTTP codes; never token values). */
+  data class Diag(
+    val data: JsonElement,
+  ) : BridgeMessage
 }
 
 object BridgeProtocol {
@@ -41,10 +51,21 @@ object BridgeProtocol {
   const val ALLOWED_ORIGIN = "https://www.costco.com"
   const val ALLOWED_HOST = "www.costco.com"
   const val SIGN_IN_URL = "https://www.costco.com/LogonForm"
-  const val ORDERS_URL = "https://www.costco.com/OrderStatusCmd"
+  const val ORDERS_URL = "https://www.costco.com/myaccount/#/app/4900eb1f-0c10-4bd9-99c3-c59e6c1ecebf/ordersandpurchases"
 
-  /** Evaluated on every costco.com page to see whether the user has a session. */
-  const val SESSION_PROBE = "(function(){try{return !!localStorage.getItem('idToken');}catch(e){return false;}})()"
+  /**
+   * Evaluated on costco.com pages. Reports "out" only for real signed-out cues (sign-in form,
+   * LogonForm URL, "Sign In / Register" in the header); a missing token never means signed out.
+   */
+  const val SESSION_PROBE =
+    "(function(){try{var p=String(location.pathname||'').toLowerCase();" +
+      "if(/logonform|\\/login|\\/signin/.test(p))return 'out';" +
+      "if(document.querySelector('input[type=\"password\"]'))return 'out';" +
+      "var t=String((document.body&&document.body.innerText)||'').slice(0,20000);" +
+      "if(/sign\\s*in\\s*\\/\\s*register/i.test(t))return 'out';return 'in';}catch(e){return 'unknown';}})()"
+
+  /** evaluateJavascript returns the JSON-encoded result of [SESSION_PROBE]. */
+  fun probeSaysSignedIn(result: String?): Boolean = result?.trim('"') == "in"
 
   private val json = Json { ignoreUnknownKeys = true }
 
@@ -60,6 +81,8 @@ object BridgeProtocol {
       "log" -> BridgeMessage.Log(str("message"))
       "done" -> BridgeMessage.Done(int("count"), int("detailFailures"))
       "error" -> BridgeMessage.Error(str("message"))
+      "navigate" -> str("url").takeIf { it.startsWith("https://www.costco.com/") }?.let { BridgeMessage.Navigate(it) }
+      "diag" -> obj["data"]?.let { BridgeMessage.Diag(it) }
       else -> null
     }
   }
@@ -83,6 +106,7 @@ object BridgeProtocol {
         "You're not signed in yet. Sign in to costco.com above, then tap Import receipts."
       message.startsWith("AUTH_EXPIRED") ->
         "Your Costco session expired. Sign in again, then retry the import."
+      message.startsWith("NO_SESSION") -> NO_SESSION_MESSAGE
       message.startsWith("BUSY") -> "An import is already running."
       message.contains("Failed to fetch", ignoreCase = true) || message.contains("NetworkError", ignoreCase = true) ->
         "Couldn't reach Costco's receipts service. Check your connection and try again."
@@ -92,8 +116,15 @@ object BridgeProtocol {
       else -> "Import failed: ${message.take(240)}"
     }
 
+  const val NO_SESSION_MESSAGE =
+    "You're signed in, but Costco Price Watch couldn't read your Costco session. Tap Copy diagnostics and send it to the developer."
+
   fun script(
     template: String,
     lookbackMonths: Int,
-  ): String = template.replace("__LOOKBACK_MONTHS__", lookbackMonths.coerceIn(1, 24).toString())
+    attempt: Int = 1,
+  ): String =
+    template
+      .replace("__LOOKBACK_MONTHS__", lookbackMonths.coerceIn(1, 24).toString())
+      .replace("__ATTEMPT__", attempt.coerceIn(1, 2).toString())
 }

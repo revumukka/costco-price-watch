@@ -1,6 +1,7 @@
 package com.revanthmukka.costcopricewatch.ui.sync
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -58,11 +59,14 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -77,10 +81,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.revanthmukka.costcopricewatch.BuildConfig
 import com.revanthmukka.costcopricewatch.R
 import com.revanthmukka.costcopricewatch.ui.theme.AppTheme
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * "Sync from Costco": the user signs in to costco.com THEMSELVES in this WebView (including any
@@ -103,7 +109,9 @@ fun CostcoSyncScreen(
   var canGoBack by remember { mutableStateOf(false) }
   var menuOpen by rememberSaveable { mutableStateOf(false) }
   val onMessage by rememberUpdatedState(viewModel::onBridgeMessage)
-  val onPage by rememberUpdatedState(viewModel::onPage)
+  val onPage: (String?, Boolean, Boolean) -> Unit by rememberUpdatedState { host: String?, signedIn: Boolean, loaded: Boolean ->
+    viewModel.onPage(host, signedIn, loaded)
+  }
 
   val saveRaw =
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -114,11 +122,31 @@ fun CostcoSyncScreen(
     val view = webView ?: return@LaunchedEffect
     viewModel.scriptFlow.collect { script -> view.evaluateJavascript(script, null) }
   }
+  LaunchedEffect(viewModel, webView) {
+    val view = webView ?: return@LaunchedEffect
+    viewModel.navigationFlow.collect { url -> view.loadUrl(url) }
+  }
+  val clipboard = LocalClipboard.current
+  val scope = rememberCoroutineScope()
+  val copyDiagnostics: () -> Unit = {
+    val text =
+      viewModel.diagnostics(
+        appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+        webViewVersion = WebViewCompat.getCurrentWebViewPackage(context)?.versionName ?: "unknown",
+        features =
+          mapOf(
+            "documentStartScript" to WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT),
+            "webMessageListener" to WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER),
+            "multiProfile" to WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE),
+          ),
+      )
+    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Costco Price Watch diagnostics", text))) }
+  }
   // SPA navigations don't always fire page callbacks, so re-check the session periodically.
   LaunchedEffect(webView) {
     val view = webView ?: return@LaunchedEffect
     while (true) {
-      probeSession(view) { host, signedIn -> onPage(host, signedIn) }
+      probeSession(view) { host, signedIn -> onPage(host, signedIn, false) }
       delay(2_500)
     }
   }
@@ -160,6 +188,13 @@ fun CostcoSyncScreen(
               },
             )
             DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_copy_diagnostics)) },
+              onClick = {
+                menuOpen = false
+                copyDiagnostics()
+              },
+            )
+            DropdownMenuItem(
               text = { Text(stringResource(R.string.save_raw_json)) },
               enabled = state.hasRawExport,
               onClick = {
@@ -185,6 +220,7 @@ fun CostcoSyncScreen(
         onImport = viewModel::startImport,
         onRetry = viewModel::reset,
         onDone = onDone,
+        onCopyDiagnostics = copyDiagnostics,
       )
     },
   ) { padding ->
@@ -198,11 +234,12 @@ fun CostcoSyncScreen(
           factory = { ctx ->
             createCostcoWebView(
               ctx,
+              captureScript = ctx.assets.open("costco_capture.js").bufferedReader().use { it.readText() },
               onMessage = { onMessage(it) },
               onProgress = { loadingProgress = it },
               onNavigated = { view ->
                 canGoBack = view.canGoBack()
-                probeSession(view) { host, signedIn -> onPage(host, signedIn) }
+                probeSession(view) { host, signedIn -> onPage(host, signedIn, true) }
               },
               onExternal = { uri -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } },
               onRendererGone = {
@@ -230,6 +267,7 @@ private fun SyncPanel(
   onImport: () -> Unit,
   onRetry: () -> Unit,
   onDone: () -> Unit,
+  onCopyDiagnostics: () -> Unit,
 ) {
   Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
     Column(
@@ -311,7 +349,10 @@ private fun SyncPanel(
               modifier = Modifier.padding(top = Spacing.sm),
             )
           }
-          TextButton(onClick = onRetry) { Text(stringResource(R.string.action_try_again)) }
+          Row {
+            TextButton(onClick = onRetry) { Text(stringResource(R.string.action_try_again)) }
+            TextButton(onClick = onCopyDiagnostics) { Text(stringResource(R.string.action_copy_diagnostics)) }
+          }
         }
       }
     }
@@ -327,7 +368,7 @@ private fun probeSession(
     onResult(host, false)
     return
   }
-  view.evaluateJavascript(BridgeProtocol.SESSION_PROBE) { result -> onResult(host, result == "true") }
+  view.evaluateJavascript(BridgeProtocol.SESSION_PROBE) { result -> onResult(host, BridgeProtocol.probeSaysSignedIn(result)) }
 }
 
 /** Fallback bridge for WebView builds without WebMessageListener; verifies the page origin itself. */
@@ -349,6 +390,7 @@ private class LegacyBridge(
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 private fun createCostcoWebView(
   context: Context,
+  captureScript: String,
   onMessage: (String) -> Unit,
   onProgress: (Int) -> Unit,
   onNavigated: (WebView) -> Unit,
@@ -375,6 +417,10 @@ private fun createCostcoWebView(
     setAcceptThirdPartyCookies(view, true)
   }
 
+  // Records the API headers costco.com itself sends, so the importer can reuse the same session.
+  if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+    WebViewCompat.addDocumentStartJavaScript(view, captureScript, setOf(BridgeProtocol.ALLOWED_ORIGIN))
+  }
   if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
     WebViewCompat.addWebMessageListener(
       view,
