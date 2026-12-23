@@ -3,6 +3,7 @@ package com.revanthmukka.costcopricewatch
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.revanthmukka.costcopricewatch.data.repo.AccountSessions
 import com.revanthmukka.costcopricewatch.data.repo.AdjustmentRepository
 import com.revanthmukka.costcopricewatch.di.ApplicationScope
 import com.revanthmukka.costcopricewatch.notifications.Notifier
@@ -32,6 +33,8 @@ class CostcoPriceWatchApp :
 
   @Inject lateinit var widgetUpdater: WidgetUpdater
 
+  @Inject lateinit var sessions: AccountSessions
+
   @Inject @ApplicationScope
   lateinit var appScope: CoroutineScope
 
@@ -42,6 +45,8 @@ class CostcoPriceWatchApp :
   override fun onCreate() {
     super.onCreate()
     notifier.createChannels()
+    // Finish deleting WebView profiles of signed-out or removed accounts (only possible before any WebView runs).
+    runCatching { sessions.purgePendingDeletes() }
     appScope.launch { runCatching { scheduler.applySettings() } }
     // Keep the home-screen widget in step with what the app shows.
     appScope.launch {

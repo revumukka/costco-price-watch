@@ -276,8 +276,8 @@
     <string name="cd_account_actions">Actions for %1$s</string>
     <string name="remove_account_title">Remove %1$s?</string>
     <string name="remove_account_empty">%1$s has no receipts on this phone.</string>
-    <string name="remove_move_to">Keep them under %1$s</string>
-    <string name="remove_delete">Delete them</string>
+    <string name="remove_move_to">Keep under %1$s</string>
+    <string name="remove_delete">Delete with the account</string>
     <string name="import_pick_account">Which account are these receipts from?</string>
     <string name="action_import">Import</string>
     <string name="field_account_value">Bought with %1$s</string>

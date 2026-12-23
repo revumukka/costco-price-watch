@@ -164,6 +164,10 @@ login. Costco Price Watch keeps them apart:
 - **Upgrading from 1.0.x** keeps everything: the database migrates in place and all existing
   receipts belong to "Primary".
 
+| Adjustments by account | Receipts filter | Sync picker | Accounts in Settings |
+| --- | --- | --- | --- |
+| ![Adjustments](docs/screenshots/emulator-accounts-adjustments.png) | ![Receipts](docs/screenshots/emulator-accounts-receipts.png) | ![Sync picker](docs/screenshots/emulator-sync-account-picker.png) | ![Settings](docs/screenshots/emulator-settings-accounts.png) |
+
 ## Troubleshooting Costco sync
 
 - **"You're not signed in yet" while you are clearly signed in**: fixed in 1.0.1. The importer no
