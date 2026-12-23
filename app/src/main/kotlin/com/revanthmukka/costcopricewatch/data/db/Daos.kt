@@ -19,7 +19,7 @@ interface ReceiptDao {
            r.totalCents, r.subtotalCents,
            COUNT(ri.id) AS itemCount,
            SUM(ri.netUnitCents * ri.qty) AS itemsTotalCents,
-           MIN(ri.expiresOn) AS expiresOn
+           MIN(ri.expiresOn) AS expiresOn, r.accountId, r.alsoSeenIn
     FROM receipts r
     LEFT JOIN receipt_items ri ON ri.receiptId = r.id
     GROUP BY r.id
@@ -64,6 +64,58 @@ interface ReceiptDao {
 
   @Query("SELECT MAX(createdAt) FROM receipts WHERE source = :source")
   suspend fun lastCreatedAt(source: String): Instant?
+
+  @Query("SELECT id, accountId, alsoSeenIn FROM receipts WHERE dedupKey = :key LIMIT 1")
+  suspend fun findOwner(key: String): ReceiptOwnerRow?
+
+  @Query("UPDATE receipts SET accountId = :accountId, alsoSeenIn = :alsoSeenIn WHERE id = :id")
+  suspend fun updateOwner(
+    id: Long,
+    accountId: Long,
+    alsoSeenIn: String,
+  )
+
+  @Query("UPDATE receipts SET accountId = :to WHERE accountId = :from")
+  suspend fun moveAccount(
+    from: Long,
+    to: Long,
+  )
+
+  @Query("DELETE FROM receipts WHERE accountId = :accountId")
+  suspend fun deleteForAccount(accountId: Long)
+
+  @Query("SELECT COUNT(*) FROM receipts WHERE accountId = :accountId")
+  suspend fun countForAccount(accountId: Long): Int
+
+  @Query("SELECT id, accountId, alsoSeenIn FROM receipts WHERE alsoSeenIn != ''")
+  suspend fun receiptsSeenElsewhere(): List<ReceiptOwnerRow>
+}
+
+@Dao
+interface AccountDao {
+  @Query("SELECT * FROM accounts ORDER BY sortOrder, id")
+  fun observeAll(): Flow<List<AccountEntity>>
+
+  @Query("SELECT * FROM accounts ORDER BY sortOrder, id")
+  suspend fun all(): List<AccountEntity>
+
+  @Query("SELECT * FROM accounts WHERE id = :id")
+  suspend fun get(id: Long): AccountEntity?
+
+  @Insert
+  suspend fun insert(account: AccountEntity): Long
+
+  @Update
+  suspend fun update(account: AccountEntity)
+
+  @Update
+  suspend fun updateAll(accounts: List<AccountEntity>)
+
+  @Query("DELETE FROM accounts WHERE id = :id")
+  suspend fun delete(id: Long)
+
+  @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM accounts")
+  suspend fun nextSortOrder(): Int
 }
 
 @Dao
@@ -108,7 +160,7 @@ interface AdjustmentDao {
            ri.itemNumber, ri.description, ri.qty, ri.unitPriceCents, ri.instantSavingsCents, ri.netUnitCents,
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
-           d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText
+           d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId
@@ -125,7 +177,7 @@ interface AdjustmentDao {
            ri.itemNumber, ri.description, ri.qty, ri.unitPriceCents, ri.instantSavingsCents, ri.netUnitCents,
            ri.expiresOn, r.id AS receiptId, r.purchaseDate, r.warehouseName, r.warehouseNumber,
            d.itemName AS dealTitle, d.source AS dealSource, d.sourceUrl, d.quantityLimit, d.promoStart,
-           d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText
+           d.promoEnd, d.promoType, d.discountCents, d.promoPriceCents, d.ocrText AS dealOcrText, r.accountId
     FROM adjustments a
     JOIN receipt_items ri ON ri.id = a.receiptItemId
     JOIN receipts r ON r.id = ri.receiptId

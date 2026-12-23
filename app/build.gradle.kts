@@ -35,8 +35,8 @@ android {
     applicationId = "com.revanthmukka.costcopricewatch"
     minSdk = 29
     targetSdk = 37
-    versionCode = 3
-    versionName = "1.0.2"
+    versionCode = 4
+    versionName = "1.1.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Galaxy Z Fold devices are arm64; x86_64 keeps the APK usable on emulators.
     ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -105,6 +105,10 @@ android {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
   }
+
+  // Room's MigrationTestHelper reads the exported schemas as assets. Robolectric tests only see the
+  // variant's merged assets, so the schemas ride along in debug builds (never in release).
+  sourceSets.getByName("debug").assets.directories.add("$projectDir/schemas")
 
   testOptions {
     unitTests.isReturnDefaultValues = true
@@ -179,6 +183,8 @@ dependencies {
   testImplementation(libs.roborazzi)
   testImplementation(libs.roborazzi.compose)
   testImplementation(libs.androidx.compose.ui.test.junit4)
+  testImplementation(libs.androidx.room.testing)
+  testImplementation(libs.androidx.test.core)
 
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   debugImplementation(libs.androidx.compose.ui.test.manifest)

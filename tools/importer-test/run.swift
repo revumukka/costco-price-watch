@@ -13,6 +13,7 @@ let capture = try String(contentsOf: assets.appendingPathComponent("costco_captu
 // (scenario, attempt, install capture script)
 let scenarios: [(String, Int, Bool)] = [
   ("legacy", 1, true),
+  ("member", 1, true),
   ("msal", 1, true),
   ("captured", 1, true),
   ("navigate", 1, true),

@@ -82,11 +82,16 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.data.db.AccountEntity
 import com.revanthmukka.costcopricewatch.data.db.ReceiptItemEntity
 import com.revanthmukka.costcopricewatch.data.db.ReceiptSummary
 import com.revanthmukka.costcopricewatch.data.db.ReceiptWithItems
 import com.revanthmukka.costcopricewatch.domain.Money
+import com.revanthmukka.costcopricewatch.domain.account.ReceiptOwnership
 import com.revanthmukka.costcopricewatch.ui.adjustments.warehouseLabel
+import com.revanthmukka.costcopricewatch.ui.common.AccountChip
+import com.revanthmukka.costcopricewatch.ui.common.AccountFilterRow
+import com.revanthmukka.costcopricewatch.ui.common.AccountPickerDialog
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
 import com.revanthmukka.costcopricewatch.ui.common.LabeledValue
 import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
@@ -111,6 +116,17 @@ fun ReceiptsScreen(
   val list by viewModel.list.collectAsStateWithLifecycle()
   val detail by viewModel.detail.collectAsStateWithLifecycle()
   val importing by viewModel.importing.collectAsStateWithLifecycle()
+  val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
+  if (pendingImport) {
+    AccountPickerDialog(
+      title = stringResource(R.string.import_pick_account),
+      accounts = list.accounts,
+      initial = list.accountFilter,
+      onDismiss = viewModel::cancelImport,
+      onPick = viewModel::confirmImport,
+      confirmLabel = stringResource(R.string.action_import),
+    )
+  }
   // Two panes from medium widths (the Fold inner screen is about 700 dp wide), one pane on compact windows.
   val adaptiveInfo = currentWindowAdaptiveInfoV2()
   val baseDirective = calculatePaneScaffoldDirective(adaptiveInfo)
@@ -191,6 +207,7 @@ fun ReceiptsScreen(
             selectedId = selected,
             snackbar = snackbar,
             onSelect = { id -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id) } },
+            onAccountFilter = viewModel::setAccountFilter,
             onOpenSync = onOpenSync,
             onImport = openPicker,
             dropHover = dropHover,
@@ -223,6 +240,7 @@ fun ReceiptsScreen(
             else ->
               ReceiptDetailPane(
                 receipt = current,
+                accounts = list.accountsById,
                 showBack = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Hidden,
                 snackbar = snackbar,
                 onBack = { scope.launch { navigator.navigateBack() } },
@@ -265,6 +283,7 @@ private fun ReceiptListPane(
   selectedId: Long?,
   snackbar: SnackbarHostState,
   onSelect: (Long) -> Unit,
+  onAccountFilter: (Long?) -> Unit,
   onOpenSync: () -> Unit,
   onImport: () -> Unit,
   onAddReceipt: () -> Unit,
@@ -298,8 +317,23 @@ private fun ReceiptListPane(
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding)) {
       if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
+      AccountFilterRow(
+        accounts = state.accounts,
+        selected = state.accountFilter,
+        onSelect = onAccountFilter,
+        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
+      )
       when {
         state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        state.filteredOut ->
+          EmptyState(
+            illustration = R.drawable.illus_receipt,
+            title = stringResource(R.string.empty_receipts_account_title),
+            body = stringResource(R.string.empty_receipts_account_body),
+            actionLabel = stringResource(R.string.filter_all_accounts),
+            onAction = { onAccountFilter(null) },
+            modifier = Modifier.fillMaxSize(),
+          )
         state.receipts.isEmpty() ->
           EmptyState(
             illustration = R.drawable.illus_receipt,
@@ -318,6 +352,7 @@ private fun ReceiptListPane(
               ReceiptRow(
                 r,
                 today,
+                account = if (state.multipleAccounts) state.accountsById[r.accountId] else null,
                 selected = r.id == selectedId,
                 onClick = { onSelect(r.id) },
                 modifier = Modifier.animateItem().sharedReceipt(r.id, sharedScope, visibilityScope),
@@ -333,6 +368,7 @@ private fun ReceiptListPane(
 private fun ReceiptRow(
   r: ReceiptSummary,
   today: LocalDate,
+  account: AccountEntity?,
   selected: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -363,6 +399,10 @@ private fun ReceiptRow(
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (account != null) {
+          Spacer(Modifier.height(Spacing.xs))
+          AccountChip(account)
+        }
       }
       Column(horizontalAlignment = Alignment.End) {
         Text(Money.format(total), style = MaterialTheme.typography.titleMedium.merge(MoneyTextStyle))
@@ -388,6 +428,7 @@ private fun ReceiptRow(
 @Composable
 private fun ReceiptDetailPane(
   receipt: ReceiptWithItems,
+  accounts: Map<Long, AccountEntity>,
   showBack: Boolean,
   snackbar: SnackbarHostState,
   onBack: () -> Unit,
@@ -435,6 +476,21 @@ private fun ReceiptDetailPane(
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() },
           )
+          if (accounts.size > 1) {
+            accounts[r.accountId]?.let { owner ->
+              Spacer(Modifier.height(Spacing.sm))
+              AccountChip(owner, prefix = stringResource(R.string.bought_with))
+            }
+            val others = ReceiptOwnership.decodeSeen(r.alsoSeenIn).mapNotNull { accounts[it]?.label }
+            if (others.isNotEmpty()) {
+              Spacer(Modifier.height(Spacing.xs))
+              Text(
+                stringResource(R.string.also_seen_in, others.joinToString(", ")),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
           Spacer(Modifier.height(Spacing.md))
           Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xl)) {
             LabeledValue(stringResource(R.string.label_total), Money.format(r.totalCents ?: receipt.items.sumOf { it.netUnitCents * it.qty }))

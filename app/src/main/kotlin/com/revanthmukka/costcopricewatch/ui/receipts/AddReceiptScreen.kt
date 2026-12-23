@@ -52,17 +52,23 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.data.db.AccountEntity
+import com.revanthmukka.costcopricewatch.data.repo.AccountRepository
 import com.revanthmukka.costcopricewatch.data.repo.ReceiptRepository
 import com.revanthmukka.costcopricewatch.domain.Money
 import com.revanthmukka.costcopricewatch.domain.ParsedReceiptItem
+import com.revanthmukka.costcopricewatch.ui.common.AccountAvatar
+import com.revanthmukka.costcopricewatch.ui.common.AccountPickerDialog
 import com.revanthmukka.costcopricewatch.ui.common.pretty
 import com.revanthmukka.costcopricewatch.ui.theme.MoneyTextStyle
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -89,6 +95,8 @@ data class AddReceiptState(
   val barcode: String = "",
   val items: List<ParsedReceiptItem> = emptyList(),
   val saving: Boolean = false,
+  /** null = not chosen yet (defaults to the first account). */
+  val accountId: Long? = null,
 )
 
 sealed interface AddReceiptEvent {
@@ -104,6 +112,7 @@ class AddReceiptViewModel
   @Inject
   constructor(
     private val repo: ReceiptRepository,
+    accountRepo: AccountRepository,
     private val savedState: SavedStateHandle,
     clock: Clock,
   ) : ViewModel() {
@@ -115,6 +124,7 @@ class AddReceiptViewModel
           warehouseName = savedState["wh_name"] ?: "",
           warehouseNumber = savedState["wh_number"] ?: "",
           barcode = savedState["barcode"] ?: "",
+          accountId = savedState.get<Long>("account"),
           items =
             savedState.get<String>("items")?.let { raw ->
               runCatching { json.decodeFromString<List<DraftItem>>(raw) }.getOrDefault(emptyList()).map {
@@ -124,6 +134,8 @@ class AddReceiptViewModel
         ),
       )
     val state: StateFlow<AddReceiptState> = _state
+    val accounts: StateFlow<List<AccountEntity>> =
+      accountRepo.observeAccounts().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     private val events = Channel<AddReceiptEvent>(Channel.BUFFERED)
     val eventFlow = events.receiveAsFlow()
 
@@ -132,6 +144,7 @@ class AddReceiptViewModel
       savedState["wh_name"] = s.warehouseName
       savedState["wh_number"] = s.warehouseNumber
       savedState["barcode"] = s.barcode
+      savedState["account"] = s.accountId
       savedState["items"] =
         json.encodeToString(
           s.items.map { DraftItem(it.itemNumber, it.description, it.qty, it.unitPriceCents, it.instantSavingsCents) },
@@ -147,7 +160,8 @@ class AddReceiptViewModel
       if (s.items.isEmpty() || s.saving) return
       edit { it.copy(saving = true) }
       viewModelScope.launch {
-        val id = repo.addManual(s.date, s.warehouseName, s.warehouseNumber, s.barcode, s.items)
+        val accountId = s.accountId ?: accounts.value.firstOrNull()?.id ?: AccountEntity.DEFAULT_ID
+        val id = repo.addManual(s.date, s.warehouseName, s.warehouseNumber, s.barcode, s.items, accountId)
         edit { it.copy(saving = false) }
         events.send(if (id != null) AddReceiptEvent.Saved else AddReceiptEvent.Error("That receipt is already saved."))
       }
@@ -161,6 +175,8 @@ fun AddReceiptScreen(
   viewModel: AddReceiptViewModel = hiltViewModel(),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+  var pickingAccount by rememberSaveable { mutableStateOf(false) }
   var pickingDate by rememberSaveable { mutableStateOf(false) }
   var addingItem by rememberSaveable { mutableStateOf(false) }
   val snackbar = remember { SnackbarHostState() }
@@ -201,6 +217,14 @@ fun AddReceiptScreen(
             Icon(Icons.Outlined.CalendarMonth, contentDescription = null)
             Spacer(Modifier.width(Spacing.sm))
             Text(stringResource(R.string.purchase_date_value, state.date.pretty()))
+          }
+          if (accounts.size > 1) {
+            val chosen = accounts.firstOrNull { it.id == state.accountId } ?: accounts.first()
+            OutlinedButton(onClick = { pickingAccount = true }, modifier = Modifier.fillMaxWidth()) {
+              AccountAvatar(chosen)
+              Spacer(Modifier.width(Spacing.sm))
+              Text(stringResource(R.string.field_account_value, chosen.label))
+            }
           }
           OutlinedTextField(
             value = state.warehouseName,
@@ -272,6 +296,18 @@ fun AddReceiptScreen(
       },
       dismissButton = { TextButton(onClick = { pickingDate = false }) { Text(stringResource(R.string.action_cancel)) } },
     ) { DatePicker(state = pickerState) }
+  }
+  if (pickingAccount) {
+    AccountPickerDialog(
+      title = stringResource(R.string.field_account),
+      accounts = accounts,
+      initial = state.accountId,
+      onDismiss = { pickingAccount = false },
+      onPick = { id ->
+        pickingAccount = false
+        viewModel.edit { it.copy(accountId = id) }
+      },
+    )
   }
   if (addingItem) {
     AddItemDialog(onDismiss = { addingItem = false }, onAdd = { item ->

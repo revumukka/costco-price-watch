@@ -1,5 +1,6 @@
 package com.revanthmukka.costcopricewatch.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -17,9 +18,40 @@ object ReceiptSources {
   const val MANUAL = "manual"
 }
 
+enum class MembershipRole(
+  val label: String,
+) {
+  PRIMARY("Primary member"),
+  HOUSEHOLD("Household member"),
+  BUSINESS_ADDON("Business add-on"),
+}
+
+/** One costco.com login (primary member, household card, business add-on...). */
+@Entity(tableName = "accounts")
+data class AccountEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val label: String,
+  val colorIndex: Int,
+  val role: MembershipRole?,
+  val sortOrder: Int,
+  /** Card number (or its last digits) used to decide which login owns a shared receipt. */
+  val membershipNumber: String = "",
+  val lastSyncAt: Instant? = null,
+  val lastSyncOk: Boolean = true,
+  val lastSyncMessage: String = "",
+  val lastReminderAt: Instant? = null,
+  val createdAt: Instant,
+) {
+  val initial: String get() = label.trim().firstOrNull()?.uppercase() ?: "?"
+
+  companion object {
+    const val DEFAULT_ID = 1L
+  }
+}
+
 @Entity(
   tableName = "receipts",
-  indices = [Index(value = ["dedupKey"], unique = true), Index("purchaseDate")],
+  indices = [Index(value = ["dedupKey"], unique = true), Index("purchaseDate"), Index("accountId")],
 )
 data class ReceiptEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -33,6 +65,12 @@ data class ReceiptEntity(
   val totalCents: Long?,
   val dedupKey: String,
   val createdAt: Instant,
+  /** Account (costco.com login) the receipt belongs to; v1 data migrates to the default "Primary". */
+  @ColumnInfo(defaultValue = "1") val accountId: Long = AccountEntity.DEFAULT_ID,
+  /** Other accounts whose sync returned the same receipt, comma separated. */
+  @ColumnInfo(defaultValue = "") val alsoSeenIn: String = "",
+  /** Membership card on the receipt payload, when Costco exposes it. */
+  @ColumnInfo(defaultValue = "") val membershipNumber: String = "",
 )
 
 @Entity(

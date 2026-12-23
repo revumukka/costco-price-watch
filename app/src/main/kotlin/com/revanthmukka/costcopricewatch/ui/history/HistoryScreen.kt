@@ -27,14 +27,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.data.db.AccountEntity
 import com.revanthmukka.costcopricewatch.data.db.AdjustmentRow
+import com.revanthmukka.costcopricewatch.data.repo.AccountRepository
 import com.revanthmukka.costcopricewatch.data.repo.AdjustmentRepository
 import com.revanthmukka.costcopricewatch.domain.AdjustmentStatus
 import com.revanthmukka.costcopricewatch.domain.Money
+import com.revanthmukka.costcopricewatch.ui.common.AccountChip
+import com.revanthmukka.costcopricewatch.ui.common.AccountFilterRow
 import com.revanthmukka.costcopricewatch.ui.common.AnimatedMoney
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
 import com.revanthmukka.costcopricewatch.ui.common.Pill
@@ -58,26 +63,55 @@ data class HistoryUiState(
   val loading: Boolean = true,
   val rows: List<AdjustmentRow> = emptyList(),
   val lifetimeCents: Long = 0,
-)
+  val accounts: List<AccountEntity> = emptyList(),
+  /** null = all accounts. */
+  val accountFilter: Long? = null,
+  val filteredOut: Boolean = false,
+) {
+  val accountsById: Map<Long, AccountEntity> get() = accounts.associateBy { it.id }
+  val multipleAccounts: Boolean get() = accounts.size > 1
+}
 
 @HiltViewModel
 class HistoryViewModel
   @Inject
   constructor(
     private val repo: AdjustmentRepository,
+    accounts: AccountRepository,
+    private val savedState: SavedStateHandle,
   ) : ViewModel() {
+    private val accountFilter = savedState.getStateFlow(KEY_ACCOUNT, ALL)
+
+    fun setAccountFilter(id: Long?) {
+      savedState[KEY_ACCOUNT] = id ?: ALL
+    }
+
     private val messages = Channel<String>(Channel.BUFFERED)
     val messageFlow = messages.receiveAsFlow()
 
     val state: StateFlow<HistoryUiState> =
-      combine(repo.observeHistory(), repo.observeLifetimeSaved()) { rows, total -> HistoryUiState(false, rows, total) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryUiState())
+      combine(repo.observeHistory(), repo.observeLifetimeSaved(), accounts.observeAccounts(), accountFilter) { all, total, list, raw ->
+        val filter = raw.takeIf { it != ALL && list.size > 1 && list.any { a -> a.id == it } }
+        val rows = if (filter == null) all else all.filter { it.accountId == filter }
+        val lifetime =
+          if (filter == null) {
+            total
+          } else {
+            rows.filter { it.status == AdjustmentStatus.ADJUSTED }.sumOf { it.actualRefundCents ?: 0 }
+          }
+        HistoryUiState(false, rows, lifetime, list, filter, filteredOut = rows.isEmpty() && all.isNotEmpty())
+      }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryUiState())
 
     fun reopen(row: AdjustmentRow) {
       viewModelScope.launch {
         repo.reopen(row.id)
         messages.send("Reopened ${row.description.take(30)}")
       }
+    }
+
+    private companion object {
+      const val KEY_ACCOUNT = "account_filter"
+      const val ALL = -1L
     }
   }
 
@@ -114,7 +148,22 @@ fun HistoryScreen(
           }
         }
       }
-      if (!state.loading && state.rows.isEmpty()) {
+      if (state.multipleAccounts) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "accounts") {
+          AccountFilterRow(state.accounts, state.accountFilter, viewModel::setAccountFilter)
+        }
+      }
+      if (state.filteredOut) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "empty-account") {
+          EmptyState(
+            illustration = R.drawable.illus_tag,
+            title = stringResource(R.string.empty_history_account_title),
+            body = stringResource(R.string.empty_history_account_body),
+            actionLabel = stringResource(R.string.filter_all_accounts),
+            onAction = { viewModel.setAccountFilter(null) },
+          )
+        }
+      } else if (!state.loading && state.rows.isEmpty()) {
         item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
           EmptyState(
             illustration = R.drawable.illus_tag,
@@ -123,7 +172,14 @@ fun HistoryScreen(
           )
         }
       }
-      items(state.rows, key = { it.id }) { row -> HistoryCard(row, onReopen = { viewModel.reopen(row) }, Modifier.animateItem()) }
+      items(state.rows, key = { it.id }) { row ->
+        HistoryCard(
+          row,
+          account = if (state.multipleAccounts) state.accountsById[row.accountId] else null,
+          onReopen = { viewModel.reopen(row) },
+          modifier = Modifier.animateItem(),
+        )
+      }
     }
   }
 }
@@ -131,6 +187,7 @@ fun HistoryScreen(
 @Composable
 private fun HistoryCard(
   row: AdjustmentRow,
+  account: AccountEntity?,
   onReopen: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -151,6 +208,7 @@ private fun HistoryCard(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+      if (account != null) AccountChip(account, Modifier.padding(top = Spacing.xs))
       Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
         Text(
           if (adjusted) {

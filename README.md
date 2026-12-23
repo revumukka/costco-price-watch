@@ -40,6 +40,9 @@ Screenshots are rendered on the JVM by Robolectric + Roborazzi from the real Com
 - **Adjustments home**: total ready to claim (animated), expiring-soon highlights, copyable item
   numbers, paid vs. sale price, "Save $X", days left, limit badges, "Auto-matched by name" pills
   with a link to the coupon scan, Mark adjusted (with the actual refund) or Dismiss, with Undo.
+- **Multiple Costco accounts**: keep the primary and household (or business add-on) logins side
+  by side, each with its own costco.com sign-in, and see which member card to bring for every
+  adjustment.
 - **History** with lifetime savings and Reopen.
 - **Background sync** with WorkManager (default every 12 hours) and notifications for new
   adjustments and items about to expire.
@@ -124,6 +127,43 @@ you save the raw JSON that Costco returned, which helps when reporting a breakag
 Receipt sync only runs when you tap it (it needs your signed-in session). Background sync covers
 deals and matching, and reminds you to sync receipts if it has been a while.
 
+## Multiple accounts
+
+Households often pay with more than one membership card, and each card has its own costco.com
+login. Costco Price Watch keeps them apart:
+
+- **Accounts list** (Settings, Costco accounts): each account has a name such as "Primary" or
+  "Household", a color and initial, an optional membership role (Primary, Household, Business
+  add-on), an optional membership number, and its last sync time and result. You can add, edit,
+  recolor, reorder, sign out and remove accounts. Removing an account asks whether to keep its
+  receipts under another account or delete them. First-run onboarding creates "Primary" and offers
+  "Add another member".
+- **Separate sign-ins**: when the phone's Android System WebView supports profiles (current
+  WebView releases do; the app checks at runtime), every additional account gets its own isolated WebView profile
+  (`acct-<id>`) with its own cookies and storage (Primary keeps the default profile, so a 1.0.x
+  sign-in carries over), so both members stay signed in at once. Signing
+  out or removing an account deletes only that profile. On an older WebView the app falls back to a
+  single shared session: it clears the costco.com session when you switch accounts and tells you to
+  sign in again.
+- **Sync**: Sync from Costco asks which account to sync, or offers **Sync all accounts**, which
+  walks through each account in turn. An account whose session is still valid imports right away;
+  otherwise you see that account's sign-in page. The 1.0.1 session discovery (storage scan, header
+  capture, Orders and Purchases fallback) runs separately inside each account's profile.
+- **Shared receipts**: a household's receipts can show up under both logins. Receipts are
+  de-duplicated across accounts by their barcode (or date, warehouse and total), so you never get
+  two copies. If the receipt data names a membership number that matches one account, that account
+  owns it; otherwise the first account that imported it keeps it. The receipt notes "Also seen
+  under ..." for transparency.
+- **Where it shows**: receipt rows, receipt details and adjustment cards carry a colored account
+  chip ("Bought with Household") because the refund has to be claimed with the right member card.
+  Adjustments, Receipts and History have account filter chips, the "ready to claim" card breaks the
+  total down per account, manual receipts and JSON imports ask which account they belong to, and
+  the widget lists per-account totals when it has room.
+- **Reminders**: each account gets its own reminder when its receipts have not been synced for 14
+  days.
+- **Upgrading from 1.0.x** keeps everything: the database migrates in place and all existing
+  receipts belong to "Primary".
+
 ## Troubleshooting Costco sync
 
 - **"You're not signed in yet" while you are clearly signed in**: fixed in 1.0.1. The importer no
@@ -158,7 +198,8 @@ deals and matching, and reminds you to sync receipts if it has been a while.
 - Network access is limited to costco.com (when you sync receipts) and public Costco Insider
   pages (for coupons). All traffic is HTTPS.
 - Text recognition of coupon pages runs on the device (ML Kit bundled model).
-- Settings, **Sign out of Costco** clears the in-app browser cookies and storage.
+- Settings, Costco accounts, **Sign out of costco.com** clears that account's in-app browser
+  cookies and storage only.
 
 ## Build from source
 
@@ -207,6 +248,11 @@ commit keystores or passwords; `.gitignore` blocks them.
   with made-up dates.
 - Deal sync depends on Costco Insider allowing the download of its feed and coupon images. If its CDN
   blocks a network, deal sync pauses and retries later; manual deals and receipts keep working.
+- Separate sign-ins per account need Android System WebView with profile support. Older WebViews
+  share one session, so you sign in again when switching accounts.
+- Costco does not reliably include the membership number in receipt data, so a receipt shared by
+  two logins usually stays with whichever account imported it first. You can enter each account's
+  membership number in Settings to help.
 
 ## License
 

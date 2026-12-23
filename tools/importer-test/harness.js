@@ -52,6 +52,7 @@ var local = {};
 var session = {};
 var HOME = '0f3c9b2a-1111-2222-3333-444455556666.9d8e7f6a-aaaa-bbbb-cccc-ddddeeeeffff';
 if (SCENARIO === 'legacy') { local = { idToken: LEGACY_TOKEN, clientID: 'cid-456' }; }
+if (SCENARIO === 'member') { local = { idToken: LEGACY_TOKEN, clientID: 'cid-456', memberInfo: JSON.stringify({ name: 'Pat', membershipNumber: '111122223333' }) }; }
 if (SCENARIO === 'msal') {
   local['msal.token.keys.msal-client'] = JSON.stringify({ idToken: [HOME + '-costcob2c.b2clogin.com-idtoken-msal-client'] });
   local[HOME + '-costcob2c.b2clogin.com-idtoken-msal-client-tenant---'] = JSON.stringify({
@@ -172,6 +173,13 @@ function results() {
   if (SCENARIO === 'legacy') {
     expectImport('Bearer ' + LEGACY_TOKEN, 'cid-456');
     check(diag && diag.strategies[0] === 'storage', 'expected storage strategy');
+  } else if (SCENARIO === 'member') {
+    expectImport('Bearer ' + LEGACY_TOKEN, 'cid-456');
+    var acct = messages.filter(function (m) { return m.type === 'account'; })[0];
+    check(acct && acct.membershipNumber === '111122223333', 'membership hint not posted');
+    check(diagText.indexOf('111122223333') < 0 && diagText.indexOf('Pat') < 0, 'diagnostics leaked membership details');
+    var gql0 = calls.filter(function (c) { return String(c.url).indexOf('graphql') >= 0; })[0];
+    check(gql0 && gql0.query.indexOf('membershipNumber') >= 0, 'membershipNumber not requested');
   } else if (SCENARIO === 'msal') {
     expectImport('Bearer ' + MSAL_ID, 'msal-client');
     check(diag && diag.storage.some(function (e) { return e.msal && e.jwt; }), 'MSAL entry not flagged in diagnostics');

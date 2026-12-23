@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.data.db.AccountEntity
 import com.revanthmukka.costcopricewatch.data.db.AdjustmentRow
 import com.revanthmukka.costcopricewatch.data.repo.DashboardSummary
 import com.revanthmukka.costcopricewatch.data.repo.daysLeft
@@ -100,6 +101,9 @@ import com.revanthmukka.costcopricewatch.domain.AdjustmentStatus
 import com.revanthmukka.costcopricewatch.domain.DealSources
 import com.revanthmukka.costcopricewatch.domain.Money
 import com.revanthmukka.costcopricewatch.domain.PromoType
+import com.revanthmukka.costcopricewatch.ui.common.AccountAvatar
+import com.revanthmukka.costcopricewatch.ui.common.AccountChip
+import com.revanthmukka.costcopricewatch.ui.common.AccountFilterRow
 import com.revanthmukka.costcopricewatch.ui.common.AnimatedMoney
 import com.revanthmukka.costcopricewatch.ui.common.CouponSheet
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
@@ -191,6 +195,7 @@ fun AdjustmentsScreen(
         onOpenUrl = { runCatching { uriHandler.openUri(it) } },
         onOpenSync = onOpenSync,
         onOpenDeals = onOpenDeals,
+        onAccountFilter = viewModel::setAccountFilter,
       )
     }
   }
@@ -221,17 +226,18 @@ internal fun AdjustmentsBody(
   onOpenSync: () -> Unit,
   onOpenDeals: () -> Unit,
   modifier: Modifier = Modifier,
+  onAccountFilter: (Long?) -> Unit = {},
 ) {
   when {
     state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     tabletop ->
       Column(modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-          SummaryCard(state.summary, Modifier.padding(Spacing.lg).widthIn(max = Spacing.contentMaxWidth))
+          SummaryCard(state.summary, Modifier.padding(Spacing.lg).widthIn(max = Spacing.contentMaxWidth), state.perAccount)
         }
-        AdjustmentGrid(state, Modifier.weight(1f), false, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals)
+        AdjustmentGrid(state, Modifier.weight(1f), false, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals, onAccountFilter)
       }
-    else -> AdjustmentGrid(state, modifier.fillMaxSize(), true, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals)
+    else -> AdjustmentGrid(state, modifier.fillMaxSize(), true, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals, onAccountFilter)
   }
 }
 
@@ -246,6 +252,7 @@ internal fun AdjustmentGrid(
   onOpenUrl: (String) -> Unit,
   onOpenSync: () -> Unit,
   onOpenDeals: () -> Unit,
+  onAccountFilter: (Long?) -> Unit = {},
 ) {
   val grid = rememberHingeAwareGrid()
   LazyVerticalGrid(
@@ -256,7 +263,12 @@ internal fun AdjustmentGrid(
     verticalArrangement = Arrangement.spacedBy(Spacing.md),
   ) {
     if (showSummary && (state.receiptCount > 0 || state.rows.isNotEmpty())) {
-      item(span = { GridItemSpan(maxLineSpan) }, key = "summary") { SummaryCard(state.summary) }
+      item(span = { GridItemSpan(maxLineSpan) }, key = "summary") { SummaryCard(state.summary, perAccount = state.perAccount) }
+    }
+    if (state.multipleAccounts) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "accounts") {
+        AccountFilterRow(state.accounts, state.accountFilter, onAccountFilter)
+      }
     }
     if (state.rows.isEmpty()) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
@@ -282,6 +294,7 @@ internal fun AdjustmentGrid(
       items(state.rows, key = { it.id }) { row ->
         AdjustmentCard(
           row = row,
+          account = if (state.multipleAccounts) state.accountsById[row.accountId] else null,
           today = state.today,
           expiringSoonDays = state.expiringSoonDays,
           onCopy = onCopy,
@@ -308,6 +321,7 @@ internal fun AdjustmentGrid(
 fun SummaryCard(
   summary: DashboardSummary,
   modifier: Modifier = Modifier,
+  perAccount: List<Pair<AccountEntity, Long>> = emptyList(),
 ) {
   Surface(
     color = MaterialTheme.colorScheme.primaryContainer,
@@ -326,6 +340,19 @@ fun SummaryCard(
         pluralStringResource(R.plurals.items_ready, summary.readyCount, summary.readyCount),
         style = MaterialTheme.typography.bodyLarge,
       )
+      // Which member card to bring: per-account totals when more than one account has something.
+      if (perAccount.size > 1 || (perAccount.size == 1 && perAccount.first().second != summary.readyCents)) {
+        Spacer(Modifier.height(Spacing.sm))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+          perAccount.forEach { (account, cents) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              AccountAvatar(account, size = 20.dp)
+              Spacer(Modifier.width(Spacing.xs))
+              Text("${account.label} ${Money.format(cents)}", style = MaterialTheme.typography.bodyMedium.merge(MoneyTextStyle))
+            }
+          }
+        }
+      }
       if (summary.expiringSoonCount > 0 || summary.upcomingCount > 0) {
         Spacer(Modifier.height(Spacing.md))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -360,6 +387,7 @@ fun AdjustmentCard(
   onDismiss: () -> Unit,
   onOpenUrl: (String) -> Unit,
   modifier: Modifier = Modifier,
+  account: AccountEntity? = null,
 ) {
   val daysLeft = row.daysLeft(today)
   val urgent = row.status == AdjustmentStatus.ELIGIBLE && daysLeft <= expiringSoonDays
@@ -490,6 +518,9 @@ fun AdjustmentCard(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+      if (account != null) {
+        AccountChip(account, prefix = stringResource(R.string.bought_with), modifier = Modifier.padding(top = Spacing.xs))
+      }
       Spacer(Modifier.height(Spacing.md))
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(Money.format(row.netUnitCents), style = MaterialTheme.typography.bodyLarge.merge(MoneyTextStyle))

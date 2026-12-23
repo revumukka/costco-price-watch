@@ -56,6 +56,9 @@ class BridgeProtocolTest {
     assertFalse(BridgeProtocol.probeSaysSignedIn("\"out\""))
     assertFalse(BridgeProtocol.probeSaysSignedIn("\"unknown\""))
     assertFalse(BridgeProtocol.probeSaysSignedIn(null))
+    assertTrue(BridgeProtocol.probeSaysSignedIn("\"yes\""))
+    assertTrue(BridgeProtocol.probeIsConfident("\"yes\""))
+    assertFalse(BridgeProtocol.probeIsConfident("\"in\""))
     assertFalse(BridgeProtocol.SESSION_PROBE.contains("idToken"))
   }
 

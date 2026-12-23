@@ -42,6 +42,7 @@ data class AdjustmentRow(
   val discountCents: Long?,
   val promoPriceCents: Long?,
   val dealOcrText: String = "",
+  val accountId: Long = AccountEntity.DEFAULT_ID,
 )
 
 data class ReceiptSummary(
@@ -56,6 +57,14 @@ data class ReceiptSummary(
   val itemCount: Int,
   val itemsTotalCents: Long?,
   val expiresOn: LocalDate?,
+  val accountId: Long = AccountEntity.DEFAULT_ID,
+  val alsoSeenIn: String = "",
+)
+
+data class ReceiptOwnerRow(
+  val id: Long,
+  val accountId: Long,
+  val alsoSeenIn: String,
 )
 
 data class ReceiptWithItems(

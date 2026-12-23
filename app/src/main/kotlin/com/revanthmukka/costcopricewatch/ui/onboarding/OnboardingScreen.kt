@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,14 +28,21 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,7 +52,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.ui.AccountsViewModel
+import com.revanthmukka.costcopricewatch.ui.common.AccountChip
+import com.revanthmukka.costcopricewatch.ui.common.AccountEditDialog
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
 import kotlinx.coroutines.launch
 
@@ -61,11 +73,53 @@ private val pages =
     Page(R.drawable.illus_bell, R.string.onb3_title, R.string.onb3_body),
   )
 
+private const val CONNECT_PAGE = 1
+
+/**
+ * Accounts block on the "Connect" page: shows the members set up so far and offers to add another
+ * (for example a household card with its own costco.com login). Skippable; Settings can do it later.
+ */
+@Composable
+fun OnboardingAccounts(viewModel: AccountsViewModel) {
+  val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+  var adding by rememberSaveable { mutableStateOf(false) }
+  Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 480.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.CenterHorizontally)) {
+      accounts.forEach { AccountChip(it) }
+    }
+    Spacer(Modifier.height(Spacing.sm))
+    OutlinedButton(onClick = { adding = true }) {
+      Icon(Icons.Outlined.PersonAdd, contentDescription = null)
+      Spacer(Modifier.width(Spacing.sm))
+      Text(stringResource(R.string.action_add_account))
+    }
+    Text(
+      stringResource(R.string.onb_accounts_hint),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.padding(top = Spacing.xs),
+    )
+  }
+  if (adding) {
+    AccountEditDialog(
+      existing = null,
+      defaultColor = accounts.size,
+      onDismiss = { adding = false },
+      onSave = { label, role, color, card ->
+        adding = false
+        viewModel.add(label, role, color, card)
+      },
+    )
+  }
+}
+
 /** Three-step first run: what it does, connecting Costco, notifications. */
 @Composable
 fun OnboardingScreen(
   onFinish: () -> Unit,
   onNotificationsChoice: (Boolean) -> Unit,
+  accountsContent: @Composable () -> Unit = {},
 ) {
   val pager = rememberPagerState { pages.size }
   val scope = rememberCoroutineScope()
@@ -97,6 +151,10 @@ fun OnboardingScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 480.dp),
           )
+          if (index == CONNECT_PAGE) {
+            Spacer(Modifier.height(Spacing.lg))
+            accountsContent()
+          }
         }
       }
       val pagePosition = stringResource(R.string.page_of, pager.currentPage + 1, pages.size)

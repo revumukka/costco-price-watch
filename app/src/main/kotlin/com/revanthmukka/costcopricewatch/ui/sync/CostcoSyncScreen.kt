@@ -17,6 +17,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,7 +54,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,8 +110,13 @@ fun CostcoSyncScreen(
   var canGoBack by remember { mutableStateOf(false) }
   var menuOpen by rememberSaveable { mutableStateOf(false) }
   val onMessage by rememberUpdatedState(viewModel::onBridgeMessage)
-  val onPage: (String?, Boolean, Boolean) -> Unit by rememberUpdatedState { host: String?, signedIn: Boolean, loaded: Boolean ->
-    viewModel.onPage(host, signedIn, loaded)
+  val onPage: (String?, Boolean, Boolean, Boolean) -> Unit by rememberUpdatedState {
+    host: String?,
+    signedIn: Boolean,
+    loaded: Boolean,
+    confident: Boolean,
+    ->
+    viewModel.onPage(host, signedIn, loaded, confident)
   }
 
   val saveRaw =
@@ -146,31 +152,27 @@ fun CostcoSyncScreen(
   LaunchedEffect(webView) {
     val view = webView ?: return@LaunchedEffect
     while (true) {
-      probeSession(view) { host, signedIn -> onPage(host, signedIn, false) }
+      probeSession(view) { host, signedIn, confident -> onPage(host, signedIn, false, confident) }
       delay(2_500)
     }
   }
   BackHandler(enabled = canGoBack) { webView?.goBack() }
-  DisposableEffect(Unit) {
-    onDispose {
-      webView?.apply {
-        stopLoading()
-        destroy()
-      }
-    }
-  }
 
   Scaffold(
     topBar = {
       TopAppBar(
         title = {
           Column {
-            Text(stringResource(R.string.sync_title))
-            Text(
-              stringResource(R.string.sync_subtitle),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text(stringResource(R.string.sync_title), maxLines = 1)
+            val account = state.account
+            val subtitle =
+              when {
+                account == null -> stringResource(R.string.sync_subtitle)
+                state.syncingAll -> stringResource(R.string.sync_account_n_of, state.queueIndex + 1, state.queue.size, account.label)
+                state.accountCount > 1 -> stringResource(R.string.sync_account, account.label)
+                else -> stringResource(R.string.sync_subtitle)
+              }
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
           }
         },
         navigationIcon = {
@@ -206,8 +208,8 @@ fun CostcoSyncScreen(
               text = { Text(stringResource(R.string.action_sign_out_costco)) },
               onClick = {
                 menuOpen = false
-                CookieManager.getInstance().removeAllCookies { webView?.loadUrl(BridgeProtocol.SIGN_IN_URL) }
-                android.webkit.WebStorage.getInstance().deleteAllData()
+                viewModel.signOutCurrent()
+                webView?.loadUrl(BridgeProtocol.SIGN_IN_URL)
               },
             )
           }
@@ -221,6 +223,7 @@ fun CostcoSyncScreen(
         onRetry = viewModel::reset,
         onDone = onDone,
         onCopyDiagnostics = copyDiagnostics,
+        onSkip = viewModel::nextAccount,
       )
     },
   ) { padding ->
@@ -228,18 +231,30 @@ fun CostcoSyncScreen(
       if (loadingProgress in 1..99) {
         LinearProgressIndicator(progress = { loadingProgress / 100f }, modifier = Modifier.fillMaxWidth())
       }
-      key(webGeneration) {
+      val accountId = state.account?.id
+      if (accountId == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return@Column
+      }
+      // One WebView per account: each is attached to that account's own profile (cookies + storage).
+      key(webGeneration, accountId) {
         AndroidView(
           modifier = Modifier.fillMaxSize(),
+          onRelease = { released ->
+            if (webView === released) webView = null
+            released.stopLoading()
+            released.destroy()
+          },
           factory = { ctx ->
             createCostcoWebView(
               ctx,
+              onCreated = viewModel::attachSession,
               captureScript = ctx.assets.open("costco_capture.js").bufferedReader().use { it.readText() },
               onMessage = { onMessage(it) },
               onProgress = { loadingProgress = it },
               onNavigated = { view ->
                 canGoBack = view.canGoBack()
-                probeSession(view) { host, signedIn -> onPage(host, signedIn, true) }
+                probeSession(view) { host, signedIn, confident -> onPage(host, signedIn, true, confident) }
               },
               onExternal = { uri -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } },
               onRendererGone = {
@@ -268,6 +283,7 @@ private fun SyncPanel(
   onRetry: () -> Unit,
   onDone: () -> Unit,
   onCopyDiagnostics: () -> Unit,
+  onSkip: () -> Unit,
 ) {
   Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
     Column(
@@ -282,6 +298,14 @@ private fun SyncPanel(
     ) {
       when (val phase = state.phase) {
         SyncPhase.Browsing -> {
+          if (!state.isolatedSessions && state.accountCount > 1) {
+            Text(
+              stringResource(if (state.sessionWasReset) R.string.sync_shared_session_reset else R.string.sync_shared_session_note),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(bottom = Spacing.sm),
+            )
+          }
           Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
               if (state.signedIn) Icons.Outlined.CheckCircle else Icons.Outlined.Lock,
@@ -323,6 +347,18 @@ private fun SyncPanel(
           )
         }
         is SyncPhase.Done -> {
+          if (state.syncingAll && state.results.size > 1) {
+            state.results.dropLast(1).forEach { line ->
+              Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+          if (state.hasNext) {
+            Text(
+              stringResource(R.string.sync_next_account, state.queue[state.queueIndex + 1].label),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
           Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = AppTheme.extended.savings)
             Spacer(Modifier.width(Spacing.sm))
@@ -352,6 +388,7 @@ private fun SyncPanel(
           Row {
             TextButton(onClick = onRetry) { Text(stringResource(R.string.action_try_again)) }
             TextButton(onClick = onCopyDiagnostics) { Text(stringResource(R.string.action_copy_diagnostics)) }
+            if (state.hasNext) TextButton(onClick = onSkip) { Text(stringResource(R.string.action_skip_account)) }
           }
         }
       }
@@ -361,14 +398,16 @@ private fun SyncPanel(
 
 private fun probeSession(
   view: WebView,
-  onResult: (String?, Boolean) -> Unit,
+  onResult: (String?, Boolean, Boolean) -> Unit,
 ) {
   val host = view.url?.toUri()?.host
   if (host != BridgeProtocol.ALLOWED_HOST) {
-    onResult(host, false)
+    onResult(host, false, false)
     return
   }
-  view.evaluateJavascript(BridgeProtocol.SESSION_PROBE) { result -> onResult(host, BridgeProtocol.probeSaysSignedIn(result)) }
+  view.evaluateJavascript(BridgeProtocol.SESSION_PROBE) { result ->
+    onResult(host, BridgeProtocol.probeSaysSignedIn(result), BridgeProtocol.probeIsConfident(result))
+  }
 }
 
 /** Fallback bridge for WebView builds without WebMessageListener; verifies the page origin itself. */
@@ -390,6 +429,7 @@ private class LegacyBridge(
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 private fun createCostcoWebView(
   context: Context,
+  onCreated: (WebView) -> Unit,
   captureScript: String,
   onMessage: (String) -> Unit,
   onProgress: (Int) -> Unit,
@@ -398,6 +438,7 @@ private fun createCostcoWebView(
   onRendererGone: () -> Unit,
 ): WebView {
   val view = WebView(context)
+  onCreated(view) // attach the account's profile before anything else touches this WebView
   view.settings.apply {
     javaScriptEnabled = true // required by costco.com sign-in; the bridge is origin-restricted below
     domStorageEnabled = true

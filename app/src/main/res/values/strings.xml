@@ -139,7 +139,6 @@
     <string name="action_reopen">Reopen</string>
 
     <!-- Settings -->
-    <string name="costco_signed_out">Signed out of Costco in this app</string>
     <string name="settings_matching">Matching</string>
     <string name="setting_window">Adjustment window (days)</string>
     <string name="setting_window_help">Costco adjusts prices within 30 days of purchase. Applies to newly imported receipts.</string>
@@ -159,7 +158,6 @@
     <string name="settings_appearance">Appearance</string>
     <string name="setting_dynamic_color">Use wallpaper colors</string>
     <string name="setting_dynamic_color_help">Material You dynamic color instead of the Price Watch palette (Android 12+).</string>
-    <string name="settings_costco">Costco account</string>
     <string name="costco_session_help">Your Costco password is never stored. You sign in on costco.com inside the app, and the session stays on this phone.</string>
     <string name="action_sign_out_costco">Sign out of Costco</string>
     <string name="settings_about">About</string>
@@ -210,7 +208,6 @@
         <item quantity="other">%d adjustments expire soon</item>
     </plurals>
     <string name="notif_expiring_body">Claim them at the membership counter before the window closes.</string>
-    <string name="notif_receipts_title">Sync your Costco receipts</string>
     <string name="notif_receipts_body">It\'s been a while. Import your latest receipts so new purchases get matched.</string>
 
     <!-- Coupon sheet -->
@@ -238,4 +235,59 @@
     </plurals>
     <string name="widget_cd">%1$s ready to claim. %2$s</string>
     <string name="widget_description">How much you can claim and the soonest expiry</string>
+
+    <!-- Accounts (v1.1) -->
+    <string name="empty_receipts_account_title">No receipts for this account</string>
+    <string name="empty_receipts_account_body">Sync this member from Costco, or show all accounts.</string>
+    <string name="empty_history_account_title">Nothing here for this account</string>
+    <string name="empty_history_account_body">Pick another account, or show all accounts.</string>
+    <string name="filter_all_accounts">All accounts</string>
+    <string name="account_add_title">Add a Costco member</string>
+    <string name="account_edit_title">Edit account</string>
+    <string name="account_label">Name</string>
+    <string name="account_label_hint">For example, Household</string>
+    <string name="account_role">Membership role</string>
+    <string name="account_color">Color</string>
+    <string name="account_color_n">Use color %1$d</string>
+    <string name="account_card">Membership number (optional)</string>
+    <string name="account_card_help">The last 4 digits are enough. Helps decide which member owns a shared receipt.</string>
+    <string name="sync_account_n_of">Account %1$d of %2$d: %3$s</string>
+    <string name="sync_account">Account: %1$s</string>
+    <string name="sync_shared_session_note">This phone\'s WebView can\'t keep separate Costco sign-ins, so you\'ll need to sign in again when switching accounts.</string>
+    <string name="sync_shared_session_reset">Switched accounts, so the previous Costco sign-in was cleared. Sign in as this member.</string>
+    <string name="sync_next_account">Next: %1$s…</string>
+    <string name="action_skip_account">Skip this account</string>
+    <string name="sync_pick_title">Sync from Costco</string>
+    <string name="sync_all_accounts">Sync all accounts</string>
+    <string name="last_synced_on">Last synced %1$s</string>
+    <string name="never_synced">Never synced</string>
+    <string name="notif_receipts_title_account">Sync %1$s\'s Costco receipts</string>
+    <string name="bought_with">Bought with</string>
+    <string name="also_seen_in">Also seen under %1$s</string>
+    <string name="onb_accounts_hint">Pay with more than one membership card? Add each member now or later in Settings.</string>
+    <string name="settings_accounts">Costco accounts</string>
+    <string name="accounts_help">Add a login for each member who shops, for example the primary and household cards. Each keeps its own costco.com sign-in on this phone.</string>
+    <string name="action_add_account">Add another member</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_move_up">Move up</string>
+    <string name="action_move_down">Move down</string>
+    <string name="action_sign_out">Sign out of costco.com</string>
+    <string name="action_remove">Remove</string>
+    <string name="cd_account_actions">Actions for %1$s</string>
+    <string name="remove_account_title">Remove %1$s?</string>
+    <string name="remove_account_empty">%1$s has no receipts on this phone.</string>
+    <string name="remove_move_to">Keep them under %1$s</string>
+    <string name="remove_delete">Delete them</string>
+    <string name="import_pick_account">Which account are these receipts from?</string>
+    <string name="action_import">Import</string>
+    <string name="field_account_value">Bought with %1$s</string>
+    <string name="field_account">Account</string>
+    <plurals name="remove_account_body">
+        <item quantity="one">%1$s has %2$d receipt on this phone. What should happen to it?</item>
+        <item quantity="other">%1$s has %2$d receipts on this phone. What should happen to them?</item>
+    </plurals>
+    <plurals name="sync_all_help">
+        <item quantity="one">Syncs %1$d account</item>
+        <item quantity="other">Goes through all %1$d accounts, one after another</item>
+    </plurals>
 </resources>

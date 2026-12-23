@@ -2,6 +2,8 @@ package com.revanthmukka.costcopricewatch.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.work.WorkManager
 import com.revanthmukka.costcopricewatch.BuildConfig
 import com.revanthmukka.costcopricewatch.data.db.AppDatabase
@@ -33,7 +35,19 @@ object AppModule {
   @Singleton
   fun database(
     @ApplicationContext context: Context,
-  ): AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.NAME).build()
+  ): AppDatabase =
+    Room
+      .databaseBuilder(context, AppDatabase::class.java, AppDatabase.NAME)
+      // Explicit migrations only (no destructive fallback): upgrades keep every receipt.
+      .addMigrations(*AppDatabase.MIGRATIONS)
+      // Fresh installs start with the default "Primary" account; upgrades get it from MIGRATION_1_2.
+      .addCallback(
+        object : RoomDatabase.Callback() {
+          override fun onCreate(db: SupportSQLiteDatabase) {
+            AppDatabase.insertDefaultAccount(db)
+          }
+        },
+      ).build()
 
   @Provides
   fun clock(): Clock = Clock.systemDefaultZone()

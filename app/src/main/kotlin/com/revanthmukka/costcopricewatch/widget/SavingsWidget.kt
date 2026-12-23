@@ -34,6 +34,7 @@ import androidx.glance.text.TextStyle
 import com.revanthmukka.costcopricewatch.MainActivity
 import com.revanthmukka.costcopricewatch.R
 import com.revanthmukka.costcopricewatch.data.db.AdjustmentRow
+import com.revanthmukka.costcopricewatch.data.repo.AccountRepository
 import com.revanthmukka.costcopricewatch.data.repo.AdjustmentRepository
 import com.revanthmukka.costcopricewatch.data.repo.DashboardSummary
 import com.revanthmukka.costcopricewatch.data.settings.SettingsRepository
@@ -55,6 +56,8 @@ interface WidgetEntryPoint {
   fun adjustments(): AdjustmentRepository
 
   fun settings(): SettingsRepository
+
+  fun accounts(): AccountRepository
 }
 
 /** Home-screen widget: "$ ready to claim", item count and the soonest expiry. Responsive to its size. */
@@ -70,8 +73,17 @@ class SavingsWidget : GlanceAppWidget() {
     val prefs = entry.settings().current()
     val rows = entry.adjustments().currentBestOpen()
     val summary = AdjustmentRepository.summarize(rows, today, prefs.expiringSoonDays)
-    val top = rows.filter { it.status == AdjustmentStatus.ELIGIBLE }.sortedBy { it.expiresOn }.take(3)
-    provideContent { GlanceTheme { Content(context, summary, top, today) } }
+    val eligible = rows.filter { it.status == AdjustmentStatus.ELIGIBLE }
+    val accounts = entry.accounts().all()
+    // Per-member totals tell the user which membership card to bring; only worth showing with 2+ members.
+    val perAccount =
+      if (accounts.size > 1) {
+        accounts.map { a -> a.label to eligible.filter { it.accountId == a.id }.sumOf { it.totalSavingsCents } }.filter { it.second > 0 }
+      } else {
+        emptyList()
+      }
+    val top = eligible.sortedBy { it.expiresOn }.take(if (perAccount.isEmpty()) 3 else 2)
+    provideContent { GlanceTheme { Content(context, summary, top, perAccount, today) } }
   }
 
   @androidx.compose.runtime.Composable
@@ -79,6 +91,7 @@ class SavingsWidget : GlanceAppWidget() {
     context: Context,
     summary: DashboardSummary,
     top: List<AdjustmentRow>,
+    perAccount: List<Pair<String, Long>>,
     today: LocalDate,
   ) {
     val size = LocalSize.current
@@ -126,6 +139,24 @@ class SavingsWidget : GlanceAppWidget() {
         style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp),
         maxLines = if (compact) 1 else 2,
       )
+      if (!compact && perAccount.isNotEmpty()) {
+        Spacer(GlanceModifier.height(6.dp))
+        val lines = if (size.height >= LARGE.height) perAccount else perAccount.take(2)
+        lines.forEach { (label, cents) ->
+          Row(GlanceModifier.fillMaxWidth()) {
+            Text(
+              text = label,
+              style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp),
+              maxLines = 1,
+              modifier = GlanceModifier.defaultWeight(),
+            )
+            Text(
+              text = Money.format(cents),
+              style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+            )
+          }
+        }
+      }
       if (size.height >= LARGE.height && top.isNotEmpty()) {
         Spacer(GlanceModifier.height(8.dp))
         top.forEach { row ->

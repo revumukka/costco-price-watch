@@ -1,6 +1,7 @@
 package com.revanthmukka.costcopricewatch.data.repo
 
 import androidx.room.withTransaction
+import com.revanthmukka.costcopricewatch.data.db.AccountEntity
 import com.revanthmukka.costcopricewatch.data.db.AppDatabase
 import com.revanthmukka.costcopricewatch.data.db.ReceiptEntity
 import com.revanthmukka.costcopricewatch.data.db.ReceiptItemEntity
@@ -10,6 +11,10 @@ import com.revanthmukka.costcopricewatch.data.settings.SettingsRepository
 import com.revanthmukka.costcopricewatch.domain.ParsedReceipt
 import com.revanthmukka.costcopricewatch.domain.ParsedReceiptItem
 import com.revanthmukka.costcopricewatch.domain.ReceiptParseResult
+import com.revanthmukka.costcopricewatch.domain.account.AccountIdentity
+import com.revanthmukka.costcopricewatch.domain.account.OwnershipDecision
+import com.revanthmukka.costcopricewatch.domain.account.ReceiptOwnership
+import com.revanthmukka.costcopricewatch.domain.account.StoredReceiptOwner
 import com.revanthmukka.costcopricewatch.domain.receipt.ReceiptJsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +30,10 @@ data class ImportSummary(
   val duplicates: Int,
   val items: Int,
   val warnings: List<String>,
+  /** Receipts that another account had already imported (kept as one row, "also seen in" recorded). */
+  val shared: Int = 0,
+  /** Shared receipts whose owner changed because the membership card matched this account. */
+  val reassigned: Int = 0,
 ) {
   val message: String
     get() =
@@ -32,6 +41,8 @@ data class ImportSummary(
         append(if (imported == 1) "Imported 1 receipt" else "Imported $imported receipts")
         append(" ($items items)")
         if (duplicates > 0) append(", skipped $duplicates already saved")
+        if (shared > 0) append(", $shared also seen under another account")
+        if (reassigned > 0) append(" ($reassigned moved to this account by membership card)")
         append('.')
       }
 }
@@ -57,34 +68,54 @@ class ReceiptRepository
     suspend fun importJson(
       raw: String,
       source: String,
+      accountId: Long = AccountEntity.DEFAULT_ID,
     ): ImportSummary {
       val parsed = withContext(Dispatchers.Default) { ReceiptJsonParser.parse(raw, LocalDate.now(clock)) }
-      return importParsed(parsed, source)
+      return importParsed(parsed, source, accountId)
     }
 
+    /**
+     * Imports receipts for [accountId]. The same receipt (same barcode / transaction) is kept as one
+     * row across accounts: see [ReceiptOwnership] for who owns it and how "also seen in" is recorded.
+     */
     suspend fun importParsed(
       result: ReceiptParseResult,
       source: String,
+      accountId: Long = AccountEntity.DEFAULT_ID,
     ): ImportSummary {
       val window = settings.current().windowDays.toLong()
       val now = Instant.now(clock)
       var imported = 0
       var duplicates = 0
+      var shared = 0
+      var reassigned = 0
       var items = 0
       db.withTransaction {
+        val accounts = db.accountDao().all().associate { it.id to AccountIdentity(it.id, it.membershipNumber) }
+        val incoming = accounts[accountId] ?: AccountIdentity(accountId, "")
         for (receipt in result.receipts) {
-          if (dao.findIdByDedupKey(receipt.dedupKey) != null) {
-            duplicates++
-            continue
+          val stored =
+            dao.findOwner(receipt.dedupKey)?.let {
+              StoredReceiptOwner(it.id, it.accountId, ReceiptOwnership.decodeSeen(it.alsoSeenIn))
+            }
+          when (val decision = ReceiptOwnership.decide(stored, incoming, receipt.membershipNumber, accounts)) {
+            is OwnershipDecision.Insert -> {
+              insert(receipt, source, window, now, decision.accountId)
+              imported++
+              items += receipt.items.size
+            }
+            OwnershipDecision.Duplicate -> duplicates++
+            is OwnershipDecision.Merge -> {
+              dao.updateOwner(decision.receiptId, decision.ownerAccountId, ReceiptOwnership.encodeSeen(decision.alsoSeenIn))
+              shared++
+              if (decision.ownerAccountId != stored?.accountId) reassigned++
+            }
           }
-          insert(receipt, source, window, now)
-          imported++
-          items += receipt.items.size
         }
       }
       if (imported > 0) matching.recompute()
       val warnings = result.warnings + result.receipts.flatMap { it.warnings }
-      return ImportSummary(imported, duplicates, items, warnings.distinct())
+      return ImportSummary(imported, duplicates, items, warnings.distinct(), shared, reassigned)
     }
 
     private suspend fun insert(
@@ -92,6 +123,7 @@ class ReceiptRepository
       source: String,
       windowDays: Long,
       now: Instant,
+      accountId: Long = AccountEntity.DEFAULT_ID,
     ): Long {
       val id =
         dao.insertReceipt(
@@ -106,6 +138,8 @@ class ReceiptRepository
             totalCents = receipt.totalCents,
             dedupKey = receipt.dedupKey,
             createdAt = now,
+            accountId = accountId,
+            membershipNumber = receipt.membershipNumber.take(20),
           ),
         )
       val expires = receipt.purchaseDate.plusDays(windowDays)
@@ -120,6 +154,7 @@ class ReceiptRepository
       warehouseNumber: String,
       barcode: String,
       items: List<ParsedReceiptItem>,
+      accountId: Long = AccountEntity.DEFAULT_ID,
     ): Long? {
       val receipt =
         ParsedReceipt(
@@ -136,7 +171,7 @@ class ReceiptRepository
       val window = settings.current().windowDays.toLong()
       val id =
         db.withTransaction {
-          if (dao.findIdByDedupKey(receipt.dedupKey) != null) null else insert(receipt, "manual", window, Instant.now(clock))
+          if (dao.findIdByDedupKey(receipt.dedupKey) != null) null else insert(receipt, "manual", window, Instant.now(clock), accountId)
         }
       if (id != null) matching.recompute()
       return id

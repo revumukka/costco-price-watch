@@ -1,8 +1,11 @@
 package com.revanthmukka.costcopricewatch.ui.adjustments
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.revanthmukka.costcopricewatch.data.db.AccountEntity
 import com.revanthmukka.costcopricewatch.data.db.AdjustmentRow
+import com.revanthmukka.costcopricewatch.data.repo.AccountRepository
 import com.revanthmukka.costcopricewatch.data.repo.AdjustmentRepository
 import com.revanthmukka.costcopricewatch.data.repo.DashboardSummary
 import com.revanthmukka.costcopricewatch.data.repo.ReceiptRepository
@@ -32,7 +35,15 @@ data class AdjustmentsUiState(
   val syncing: Boolean = false,
   val syncStatus: SyncStatus = SyncStatus(),
   val receiptCount: Int = 0,
-)
+  val accounts: List<AccountEntity> = emptyList(),
+  /** null = all accounts. */
+  val accountFilter: Long? = null,
+  /** Ready-to-claim total per account (only shown when there is more than one account). */
+  val perAccount: List<Pair<AccountEntity, Long>> = emptyList(),
+) {
+  val accountsById: Map<Long, AccountEntity> get() = accounts.associateBy { it.id }
+  val multipleAccounts: Boolean get() = accounts.size > 1
+}
 
 sealed interface AdjustmentsEvent {
   data class Resolved(
@@ -48,21 +59,32 @@ class AdjustmentsViewModel
     private val adjustments: AdjustmentRepository,
     receipts: ReceiptRepository,
     settings: SettingsRepository,
+    accounts: AccountRepository,
     private val scheduler: SyncScheduler,
+    private val savedState: SavedStateHandle,
     private val clock: Clock,
   ) : ViewModel() {
+    private val accountFilter = savedState.getStateFlow(KEY_ACCOUNT, ALL)
+
+    fun setAccountFilter(id: Long?) {
+      savedState[KEY_ACCOUNT] = id ?: ALL
+    }
+
     private val events = Channel<AdjustmentsEvent>(Channel.BUFFERED)
     val eventFlow: Flow<AdjustmentsEvent> = events.receiveAsFlow()
 
     val state: StateFlow<AdjustmentsUiState> =
       combine(
-        adjustments.observeBestOpen(),
+        combine(adjustments.observeBestOpen(), accounts.observeAccounts(), accountFilter) { rows, list, filter -> Triple(rows, list, filter) },
         settings.settings,
         settings.syncStatus,
         scheduler.observeSyncRunning(),
         receipts.observeCount(),
-      ) { rows, prefs, status, syncing, count ->
+      ) { (allRows, accountList, filterRaw), prefs, status, syncing, count ->
         val today = LocalDate.now(clock)
+        val filter = filterRaw.takeIf { it != ALL && accountList.any { a -> a.id == it } }
+        val rows = if (filter == null) allRows else allRows.filter { it.accountId == filter }
+        val eligible = allRows.filter { it.status == com.revanthmukka.costcopricewatch.domain.AdjustmentStatus.ELIGIBLE }
         AdjustmentsUiState(
           loading = false,
           rows = rows,
@@ -72,6 +94,14 @@ class AdjustmentsViewModel
           syncing = syncing,
           syncStatus = status,
           receiptCount = count,
+          accounts = accountList,
+          accountFilter = filter,
+          perAccount =
+            if (accountList.size > 1 && filter == null) {
+              accountList.map { a -> a to eligible.filter { it.accountId == a.id }.sumOf { it.totalSavingsCents } }.filter { it.second > 0 }
+            } else {
+              emptyList()
+            },
         )
       }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AdjustmentsUiState())
 
@@ -96,5 +126,10 @@ class AdjustmentsViewModel
 
     fun undo(id: Long) {
       viewModelScope.launch { adjustments.reopen(id) }
+    }
+
+    private companion object {
+      const val KEY_ACCOUNT = "account_filter"
+      const val ALL = -1L
     }
   }

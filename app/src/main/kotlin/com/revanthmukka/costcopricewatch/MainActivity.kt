@@ -12,12 +12,14 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.revanthmukka.costcopricewatch.ui.AppRoot
 import com.revanthmukka.costcopricewatch.ui.AppViewModel
 import com.revanthmukka.costcopricewatch.ui.common.KeyboardShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.Shortcut
+import com.revanthmukka.costcopricewatch.ui.onboarding.OnboardingAccounts
 import com.revanthmukka.costcopricewatch.ui.onboarding.OnboardingScreen
 import com.revanthmukka.costcopricewatch.ui.theme.CostcoPriceWatchTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
               OnboardingScreen(
                 onFinish = appViewModel::finishOnboarding,
                 onNotificationsChoice = appViewModel::setNotifications,
+                accountsContent = { OnboardingAccounts(hiltViewModel()) },
               )
             }
           }

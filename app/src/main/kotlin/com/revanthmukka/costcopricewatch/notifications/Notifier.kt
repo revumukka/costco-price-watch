@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.revanthmukka.costcopricewatch.MainActivity
 import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.data.repo.AccountRepository
 import com.revanthmukka.costcopricewatch.data.repo.AdjustmentRepository
 import com.revanthmukka.costcopricewatch.data.repo.DealSyncResult
 import com.revanthmukka.costcopricewatch.data.settings.SettingsRepository
@@ -32,6 +33,7 @@ class Notifier
     @param:ApplicationContext private val context: Context,
     private val adjustments: AdjustmentRepository,
     private val settings: SettingsRepository,
+    private val accounts: AccountRepository,
     private val clock: Clock,
   ) {
     fun createChannels() {
@@ -90,14 +92,23 @@ class Notifier
         )
         settings.markExpiringNotice(today.toString())
       }
-      val lastReceipt = status.lastReceiptSyncAt
-      val stale = lastReceipt == null || Duration.between(lastReceipt, Instant.now(clock)).toDays() >= RECEIPT_STALE_DAYS
-      val remindedRecently =
-        status.lastReceiptReminder.isNotEmpty() &&
-          runCatching { LocalDate.parse(status.lastReceiptReminder).plusDays(REMINDER_EVERY_DAYS) > today }.getOrDefault(false)
-      if (stale && !remindedRecently && lastReceipt != null) {
-        post(ID_RECEIPTS, CHANNEL_REMINDERS, context.getString(R.string.notif_receipts_title), context.getString(R.string.notif_receipts_body))
-        settings.markReceiptReminder(today.toString())
+      // Per-account reminder: each costco.com login needs its own sync (it needs that member's session).
+      val now = Instant.now(clock)
+      for (account in accounts.all()) {
+        // Never synced: nothing to remind about yet. (After a 1.0.x upgrade, Primary inherits the old
+        // app-wide sync time in AccountRepository.all().)
+        val last = account.lastSyncAt ?: continue
+        val stale = Duration.between(last, now).toDays() >= RECEIPT_STALE_DAYS
+        val remindedRecently = account.lastReminderAt?.let { Duration.between(it, now).toDays() < REMINDER_EVERY_DAYS } ?: false
+        if (stale && !remindedRecently) {
+          post(
+            ID_RECEIPTS_BASE + account.id.toInt(),
+            CHANNEL_REMINDERS,
+            context.getString(R.string.notif_receipts_title_account, account.label),
+            context.getString(R.string.notif_receipts_body),
+          )
+          accounts.markReminded(account.id)
+        }
       }
     }
 
@@ -135,7 +146,7 @@ class Notifier
       const val CHANNEL_REMINDERS = "reminders"
       private const val ID_NEW = 1001
       private const val ID_EXPIRING = 1002
-      private const val ID_RECEIPTS = 1003
+      private const val ID_RECEIPTS_BASE = 3000
       private const val RECEIPT_STALE_DAYS = 14L
       private const val REMINDER_EVERY_DAYS = 7L
     }

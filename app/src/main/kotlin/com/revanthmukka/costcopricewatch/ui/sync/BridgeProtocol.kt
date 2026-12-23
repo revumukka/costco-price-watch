@@ -40,6 +40,11 @@ sealed interface BridgeMessage {
     val url: String,
   ) : BridgeMessage
 
+  /** Membership card number found on the signed-in page (used to own shared household receipts). */
+  data class Account(
+    val membershipNumber: String,
+  ) : BridgeMessage
+
   /** Privacy-safe diagnostics (storage key names, strategies, HTTP codes; never token values). */
   data class Diag(
     val data: JsonElement,
@@ -62,10 +67,18 @@ object BridgeProtocol {
       "if(/logonform|\\/login|\\/signin/.test(p))return 'out';" +
       "if(document.querySelector('input[type=\"password\"]'))return 'out';" +
       "var t=String((document.body&&document.body.innerText)||'').slice(0,20000);" +
-      "if(/sign\\s*in\\s*\\/\\s*register/i.test(t))return 'out';return 'in';}catch(e){return 'unknown';}})()"
+      "if(/sign\\s*in\\s*\\/\\s*register/i.test(t))return 'out';" +
+      // Confident only once the page has rendered, shows no sign-in wording at all and has the
+      // signed-in header ("Account") or an account page URL. Used to import without a tap.
+      "if(document.readyState==='complete'&&t.length>500&&!/sign\\s*in/i.test(t)&&" +
+      "(/\\/myaccount/.test(p)||/\\bAccount\\b/.test(t)))return 'yes';" +
+      "return 'in';}catch(e){return 'unknown';}})()"
 
   /** evaluateJavascript returns the JSON-encoded result of [SESSION_PROBE]. */
-  fun probeSaysSignedIn(result: String?): Boolean = result?.trim('"') == "in"
+  fun probeSaysSignedIn(result: String?): Boolean = result?.trim('"').let { it == "in" || it == "yes" }
+
+  /** True only when the page positively looks signed in (safe to import without asking). */
+  fun probeIsConfident(result: String?): Boolean = result?.trim('"') == "yes"
 
   private val json = Json { ignoreUnknownKeys = true }
 
@@ -83,6 +96,7 @@ object BridgeProtocol {
       "error" -> BridgeMessage.Error(str("message"))
       "navigate" -> str("url").takeIf { it.startsWith("https://www.costco.com/") }?.let { BridgeMessage.Navigate(it) }
       "diag" -> obj["data"]?.let { BridgeMessage.Diag(it) }
+      "account" -> str("membershipNumber").filter(Char::isDigit).takeIf { it.length >= 6 }?.let { BridgeMessage.Account(it) }
       else -> null
     }
   }

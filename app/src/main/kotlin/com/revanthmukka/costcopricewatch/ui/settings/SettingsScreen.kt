@@ -2,8 +2,6 @@ package com.revanthmukka.costcopricewatch.ui.settings
 
 import android.Manifest
 import android.os.Build
-import android.webkit.CookieManager
-import android.webkit.WebStorage
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -22,7 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -34,9 +31,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +52,7 @@ import com.revanthmukka.costcopricewatch.R
 import com.revanthmukka.costcopricewatch.data.settings.AppSettings
 import com.revanthmukka.costcopricewatch.data.settings.SettingsRepository
 import com.revanthmukka.costcopricewatch.domain.Money
+import com.revanthmukka.costcopricewatch.ui.AccountsViewModel
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
 import com.revanthmukka.costcopricewatch.work.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -86,10 +84,10 @@ class SettingsViewModel
 fun SettingsScreen(
   snackbar: SnackbarHostState,
   viewModel: SettingsViewModel = hiltViewModel(),
+  accountsViewModel: AccountsViewModel = hiltViewModel(),
 ) {
   val s by viewModel.settings.collectAsStateWithLifecycle()
-  val scope = rememberCoroutineScope()
-  val signedOutMessage = stringResource(R.string.costco_signed_out)
+  LaunchedEffect(accountsViewModel) { accountsViewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
   val permission =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       viewModel.update { it.copy(notifications = granted) }
@@ -177,15 +175,10 @@ fun SettingsScreen(
           onChange = { v -> viewModel.update { it.copy(dynamicColor = v) } },
         )
 
-        Section(stringResource(R.string.settings_costco))
-        Text(stringResource(R.string.costco_session_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Section(stringResource(R.string.settings_accounts))
+        AccountsSection(accountsViewModel)
         Spacer(Modifier.height(Spacing.sm))
-        OutlinedButton(onClick = {
-          CookieManager.getInstance().removeAllCookies(null)
-          CookieManager.getInstance().flush()
-          WebStorage.getInstance().deleteAllData()
-          scope.launch { snackbar.showSnackbar(signedOutMessage) }
-        }) { Text(stringResource(R.string.action_sign_out_costco)) }
+        Text(stringResource(R.string.costco_session_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         Section(stringResource(R.string.settings_about))
         Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), style = MaterialTheme.typography.bodyMedium)

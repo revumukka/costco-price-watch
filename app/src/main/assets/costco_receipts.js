@@ -45,7 +45,7 @@
   var RECEIPT_FIELDS = ['warehouseName', 'receiptType', 'documentType', 'transactionDateTime', 'transactionDate',
     'companyNumber', 'warehouseNumber', 'operatorNumber', 'warehouseShortName', 'registerNumber',
     'transactionNumber', 'transactionType', 'transactionBarcode', 'total', 'totalItemCount', 'subTotal',
-    'taxes', 'instantSavings'];
+    'taxes', 'instantSavings', 'membershipNumber'];
   var ITEM_FIELDS = ['itemNumber', 'itemDescription01', 'frenchItemDescription1', 'itemDescription02',
     'frenchItemDescription2', 'itemIdentifier', 'unit', 'amount', 'taxFlag'];
 
@@ -171,7 +171,7 @@
     var found = collectCandidates();
     if (!found.best) { return null; }
     var clientId = safeGet('clientID') || found.best.clientId || found.msalClientId || String(audOf(found.best.payload) || '');
-    return { auth: 'Bearer ' + found.best.token, clientId: clientId, source: 'storage' };
+    return { auth: 'Bearer ' + found.best.token, clientId: clientId, source: 'storage', payload: found.best.payload };
   }
 
   /* ---------- 2. headers captured from the site's own requests ---------- */
@@ -189,6 +189,37 @@
       service: cap.headers['costco.service'],
       source: 'captured'
     };
+  }
+
+  /* ---------- membership card hint (used only to pick the owner of shared household receipts) ---------- */
+  var CARD_RE = /^\d{10,14}$/;
+  function memberHint() {
+    function fromObject(obj, depth) {
+      if (!obj || typeof obj !== 'object' || depth > 4) { return null; }
+      var keys = Object.keys(obj);
+      for (var i = 0; i < keys.length; i++) {
+        var v = obj[keys[i]];
+        if (/member(ship)?(number|no|num|id)?$|membershipcard/i.test(keys[i]) && CARD_RE.test(String(v))) { return String(v); }
+        if (v && typeof v === 'object') { var nested = fromObject(v, depth + 1); if (nested) { return nested; } }
+      }
+      return null;
+    }
+    if (session && session.payload) { var fromToken = fromObject(session.payload, 0); if (fromToken) { return fromToken; } }
+    var stores = [];
+    try { stores.push(localStorage); } catch (e) { /* ignore */ }
+    try { stores.push(sessionStorage); } catch (e) { /* ignore */ }
+    for (var s = 0; s < stores.length; s++) {
+      try {
+        for (var i = 0; i < stores[s].length; i++) {
+          var key = stores[s].key(i);
+          if (!/member|card/i.test(key)) { continue; }
+          var raw = String(stores[s].getItem(key) || '').trim();
+          if (CARD_RE.test(raw)) { return raw; }
+          if (raw[0] === '{') { try { var hit = fromObject(JSON.parse(raw), 0); if (hit) { return hit; } } catch (e) { /* not JSON */ } }
+        }
+      } catch (e) { /* ignore */ }
+    }
+    return null;
   }
 
   /* ---------- signed-out cues and the Orders link ---------- */
@@ -374,6 +405,9 @@
     try {
       post({ type: 'progress', message: 'Checking your Costco session…' });
       if (!(await resolveSession())) { sendDiag(); return; }
+      var hint = memberHint();
+      diag.memberHint = !!hint;
+      if (hint) { post({ type: 'account', membershipNumber: hint }); }
       var now = new Date();
       for (var i = 0; i < LOOKBACK_MONTHS; i++) {
         var end = new Date(now.getFullYear(), now.getMonth() - i, now.getDate());

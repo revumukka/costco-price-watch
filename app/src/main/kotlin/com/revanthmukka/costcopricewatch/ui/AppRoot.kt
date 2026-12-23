@@ -24,11 +24,16 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -48,6 +53,7 @@ import com.revanthmukka.costcopricewatch.ui.receipts.AddReceiptScreen
 import com.revanthmukka.costcopricewatch.ui.receipts.ReceiptsScreen
 import com.revanthmukka.costcopricewatch.ui.settings.SettingsScreen
 import com.revanthmukka.costcopricewatch.ui.sync.CostcoSyncScreen
+import com.revanthmukka.costcopricewatch.ui.sync.SyncAccountPicker
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
 
@@ -61,7 +67,11 @@ import kotlin.reflect.KClass
 
 @Serializable data object SettingsRoute
 
-@Serializable data object CostcoSyncRoute
+/** [accountId] -1 means the first account; [all] walks through every account. */
+@Serializable data class CostcoSyncRoute(
+  val accountId: Long = -1,
+  val all: Boolean = false,
+)
 
 @Serializable data object AddReceiptRoute
 
@@ -138,6 +148,23 @@ fun AppRoot() {
   val destination = backStack?.destination
   val selected = TopLevel.entries.firstOrNull { tl -> destination?.hierarchy?.any { it.hasRoute(tl.routeClass) } == true }
   val shortcuts = LocalShortcuts.current
+  val accountsViewModel: AccountsViewModel = hiltViewModel()
+  val accounts by accountsViewModel.accounts.collectAsStateWithLifecycle()
+  var pickingSyncAccount by rememberSaveable { mutableStateOf(false) }
+  // One account: go straight to its sign-in. Several: ask which one (or sync them all).
+  val openSync: () -> Unit = {
+    if (accounts.size > 1) pickingSyncAccount = true else navController.navigate(CostcoSyncRoute(accounts.firstOrNull()?.id ?: -1))
+  }
+  if (pickingSyncAccount) {
+    SyncAccountPicker(
+      accounts = accounts,
+      onPick = { id ->
+        pickingSyncAccount = false
+        navController.navigate(if (id == null) CostcoSyncRoute(all = true) else CostcoSyncRoute(accountId = id))
+      },
+      onDismiss = { pickingSyncAccount = false },
+    )
+  }
 
   // Ctrl+1 ... Ctrl+5 switch tabs from a hardware keyboard.
   LaunchedEffect(shortcuts) {
@@ -164,14 +191,14 @@ fun AppRoot() {
       composable<AdjustmentsRoute> {
         AdjustmentsScreen(
           snackbar = snackbar,
-          onOpenSync = { navController.navigate(CostcoSyncRoute) },
+          onOpenSync = openSync,
           onOpenDeals = { navController.navigateTopLevel(DealsRoute) },
         )
       }
       composable<ReceiptsRoute> {
         ReceiptsScreen(
           snackbar = snackbar,
-          onOpenSync = { navController.navigate(CostcoSyncRoute) },
+          onOpenSync = openSync,
           onAddReceipt = { navController.navigate(AddReceiptRoute) },
         )
       }

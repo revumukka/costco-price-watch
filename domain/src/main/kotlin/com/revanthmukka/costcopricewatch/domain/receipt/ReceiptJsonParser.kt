@@ -31,6 +31,9 @@ object ReceiptJsonParser {
   private val json = Json { ignoreUnknownKeys = true }
   private val modifierRegex = Regex("""^/\s*(\d{4,10})""")
   private val nonMerchandiseRegex = Regex("""gas|fuel|car\s*wash""", RegexOption.IGNORE_CASE)
+
+  /** Receipt fields that may carry the membership card number (Costco has used several names). */
+  val membershipKeys = listOf("membershipNumber", "memberNumber", "membershipCardNumber", "cardNumber", "membership_number")
   private val usDate4: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d/yyyy")
   private val usDate2: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d/yy")
 
@@ -164,6 +167,7 @@ object ReceiptJsonParser {
       totalCents = total?.let(Money::toCents),
       items = parsedItems,
       warnings = warnings,
+      membershipNumber = membershipKeys.asSequence().map { data.str(it).trim() }.firstOrNull { it.any(Char::isDigit) }.orEmpty(),
     )
   }
 

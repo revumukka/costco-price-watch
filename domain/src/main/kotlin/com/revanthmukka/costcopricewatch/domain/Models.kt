@@ -84,6 +84,8 @@ data class ParsedReceipt(
   val totalCents: Long?,
   val items: List<ParsedReceiptItem>,
   val warnings: List<String>,
+  /** Membership card used for this receipt, when the payload exposes it (blank otherwise). */
+  val membershipNumber: String = "",
 ) {
   val computedTotalCents: Long get() = items.sumOf { it.netUnitCents * it.qty }
 
