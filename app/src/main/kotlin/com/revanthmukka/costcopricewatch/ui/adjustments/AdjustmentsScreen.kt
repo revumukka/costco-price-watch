@@ -1,0 +1,502 @@
+package com.revanthmukka.costcopricewatch.ui.adjustments
+
+import android.content.ClipData
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ImageSearch
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.data.db.AdjustmentRow
+import com.revanthmukka.costcopricewatch.data.repo.DashboardSummary
+import com.revanthmukka.costcopricewatch.data.repo.daysLeft
+import com.revanthmukka.costcopricewatch.domain.AdjustmentStatus
+import com.revanthmukka.costcopricewatch.domain.DealSources
+import com.revanthmukka.costcopricewatch.domain.Money
+import com.revanthmukka.costcopricewatch.domain.PromoType
+import com.revanthmukka.costcopricewatch.ui.common.AnimatedMoney
+import com.revanthmukka.costcopricewatch.ui.common.EmptyState
+import com.revanthmukka.costcopricewatch.ui.common.Pill
+import com.revanthmukka.costcopricewatch.ui.common.compact
+import com.revanthmukka.costcopricewatch.ui.theme.AppTheme
+import com.revanthmukka.costcopricewatch.ui.theme.MoneyTextStyle
+import com.revanthmukka.costcopricewatch.ui.theme.Spacing
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdjustmentsScreen(
+  snackbar: SnackbarHostState,
+  onOpenSync: () -> Unit,
+  onOpenDeals: () -> Unit,
+  viewModel: AdjustmentsViewModel = hiltViewModel(),
+) {
+  val state by viewModel.state.collectAsStateWithLifecycle()
+  val scope = rememberCoroutineScope()
+  val haptics = LocalHapticFeedback.current
+  val clipboard = LocalClipboard.current
+  val uriHandler = LocalUriHandler.current
+  var adjusting by rememberSaveable { mutableStateOf<Long?>(null) }
+  val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+  val undoLabel = stringResource(R.string.action_undo)
+
+  LaunchedEffect(viewModel) {
+    viewModel.eventFlow.collect { event ->
+      when (event) {
+        is AdjustmentsEvent.Resolved -> {
+          val result = snackbar.showSnackbar(event.message, actionLabel = undoLabel, duration = SnackbarDuration.Long)
+          if (result == SnackbarResult.ActionPerformed) viewModel.undo(event.id)
+        }
+      }
+    }
+  }
+
+  val copiedMessage = stringResource(R.string.copied_item_number)
+  val onCopy: (String) -> Unit = { number ->
+    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    scope.launch {
+      clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Costco item number", number)))
+      snackbar.showSnackbar(copiedMessage.format(number))
+    }
+  }
+
+  Scaffold(
+    modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+    snackbarHost = { SnackbarHost(snackbar) },
+    topBar = {
+      TopAppBar(
+        title = { Text(stringResource(R.string.app_name)) },
+        scrollBehavior = scrollBehavior,
+        actions = {
+          if (state.syncing) {
+            CircularProgressIndicator(modifier = Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+          } else {
+            IconButton(onClick = viewModel::refresh) {
+              Icon(Icons.Outlined.Sync, contentDescription = stringResource(R.string.action_sync_deals))
+            }
+          }
+        },
+      )
+    },
+  ) { padding ->
+    PullToRefreshBox(
+      isRefreshing = state.syncing,
+      onRefresh = viewModel::refresh,
+      modifier = Modifier.fillMaxSize().padding(padding),
+    ) {
+      val tabletop = currentWindowAdaptiveInfoV2().windowPosture.isTabletop
+      when {
+        state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        tabletop ->
+          Column(Modifier.fillMaxSize()) {
+            // Fold half-open on a table: summary on the top half, list on the bottom half.
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+              SummaryCard(state.summary, Modifier.padding(Spacing.lg))
+            }
+            AdjustmentGrid(state, Modifier.weight(1f), showSummary = false, onCopy, onAdjust = { adjusting = it.id }, onDismiss = {
+              haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+              viewModel.dismiss(it)
+            }, onOpenUrl = { runCatching { uriHandler.openUri(it) } }, onOpenSync = onOpenSync, onOpenDeals = onOpenDeals)
+          }
+        else ->
+          AdjustmentGrid(state, Modifier.fillMaxSize(), showSummary = true, onCopy, onAdjust = { adjusting = it.id }, onDismiss = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            viewModel.dismiss(it)
+          }, onOpenUrl = { runCatching { uriHandler.openUri(it) } }, onOpenSync = onOpenSync, onOpenDeals = onOpenDeals)
+      }
+    }
+  }
+
+  val target = state.rows.firstOrNull { it.id == adjusting }
+  if (target != null) {
+    MarkAdjustedDialog(
+      row = target,
+      onDismiss = { adjusting = null },
+      onConfirm = { cents ->
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        viewModel.markAdjusted(target, cents)
+        adjusting = null
+      },
+    )
+  }
+}
+
+@Composable
+private fun AdjustmentGrid(
+  state: AdjustmentsUiState,
+  modifier: Modifier,
+  showSummary: Boolean,
+  onCopy: (String) -> Unit,
+  onAdjust: (AdjustmentRow) -> Unit,
+  onDismiss: (AdjustmentRow) -> Unit,
+  onOpenUrl: (String) -> Unit,
+  onOpenSync: () -> Unit,
+  onOpenDeals: () -> Unit,
+) {
+  LazyVerticalGrid(
+    columns = GridCells.Adaptive(Spacing.cardMinWidth),
+    modifier = modifier,
+    contentPadding = PaddingValues(Spacing.lg),
+    horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+    verticalArrangement = Arrangement.spacedBy(Spacing.md),
+  ) {
+    if (showSummary) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "summary") { SummaryCard(state.summary) }
+    }
+    if (state.rows.isEmpty()) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+        if (state.receiptCount == 0) {
+          EmptyState(
+            illustration = R.drawable.illus_receipt,
+            title = stringResource(R.string.empty_no_receipts_title),
+            body = stringResource(R.string.empty_no_receipts_body),
+            actionLabel = stringResource(R.string.action_sync_costco),
+            onAction = onOpenSync,
+          )
+        } else {
+          EmptyState(
+            illustration = R.drawable.illus_tag,
+            title = stringResource(R.string.empty_no_matches_title),
+            body = stringResource(R.string.empty_no_matches_body),
+            actionLabel = stringResource(R.string.action_browse_deals),
+            onAction = onOpenDeals,
+          )
+        }
+      }
+    } else {
+      items(state.rows, key = { it.id }) { row ->
+        AdjustmentCard(
+          row = row,
+          today = state.today,
+          expiringSoonDays = state.expiringSoonDays,
+          onCopy = onCopy,
+          onAdjust = { onAdjust(row) },
+          onDismiss = { onDismiss(row) },
+          onOpenUrl = onOpenUrl,
+          modifier = Modifier.animateItem(),
+        )
+      }
+    }
+    if (state.syncStatus.lastDealSyncMessage.isNotEmpty()) {
+      item(span = { GridItemSpan(maxLineSpan) }, key = "status") {
+        Text(
+          text = stringResource(R.string.last_deal_sync, state.syncStatus.lastDealSyncMessage),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(top = Spacing.sm),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun SummaryCard(
+  summary: DashboardSummary,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.primaryContainer,
+    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    shape = MaterialTheme.shapes.large,
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Column(Modifier.padding(Spacing.xl)) {
+      Text(
+        stringResource(R.string.ready_to_claim),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+      )
+      AnimatedMoney(cents = summary.readyCents, style = MaterialTheme.typography.displayMedium)
+      Text(
+        pluralStringResource(R.plurals.items_ready, summary.readyCount, summary.readyCount),
+        style = MaterialTheme.typography.bodyLarge,
+      )
+      if (summary.expiringSoonCount > 0 || summary.upcomingCount > 0) {
+        Spacer(Modifier.height(Spacing.md))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+          if (summary.expiringSoonCount > 0) {
+            Pill(
+              text = pluralStringResource(R.plurals.expiring_soon, summary.expiringSoonCount, summary.expiringSoonCount),
+              container = AppTheme.extended.urgentContainer,
+              content = AppTheme.extended.onUrgentContainer,
+              icon = Icons.Outlined.Schedule,
+            )
+          }
+          if (summary.upcomingCount > 0) {
+            Pill(
+              text = pluralStringResource(R.plurals.upcoming, summary.upcomingCount, summary.upcomingCount),
+              container = MaterialTheme.colorScheme.surface,
+              content = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun AdjustmentCard(
+  row: AdjustmentRow,
+  today: LocalDate,
+  expiringSoonDays: Int,
+  onCopy: (String) -> Unit,
+  onAdjust: () -> Unit,
+  onDismiss: () -> Unit,
+  onOpenUrl: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val daysLeft = row.daysLeft(today)
+  val urgent = row.status == AdjustmentStatus.ELIGIBLE && daysLeft <= expiringSoonDays
+  val adjustLabel = stringResource(R.string.action_mark_adjusted)
+  val dismissLabel = stringResource(R.string.action_dismiss)
+  ElevatedCard(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .animateContentSize()
+        .semantics {
+          customActions =
+            listOf(
+              CustomAccessibilityAction(adjustLabel) {
+                onAdjust()
+                true
+              },
+              CustomAccessibilityAction(dismissLabel) {
+                onDismiss()
+                true
+              },
+            )
+        },
+  ) {
+    Column(Modifier.padding(Spacing.lg)) {
+      Row(verticalAlignment = Alignment.Top) {
+        Text(
+          text = row.description,
+          style = MaterialTheme.typography.titleMedium,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(Spacing.sm))
+        val daysText =
+          when {
+            row.status == AdjustmentStatus.UPCOMING -> stringResource(R.string.starts_on, row.promoStart.compact())
+            daysLeft <= 0L -> stringResource(R.string.last_day)
+            else -> pluralStringResource(R.plurals.days_left, daysLeft.toInt(), daysLeft.toInt())
+          }
+        Pill(
+          text = daysText,
+          container = if (urgent) AppTheme.extended.urgentContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+          content = if (urgent) AppTheme.extended.onUrgentContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+          icon = Icons.Outlined.Schedule,
+        )
+      }
+      Spacer(Modifier.height(Spacing.xs))
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier =
+          Modifier
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.action_copy_item)) { onCopy(row.itemNumber) }
+            .padding(vertical = Spacing.xs),
+      ) {
+        Text("#${row.itemNumber}", style = MaterialTheme.typography.labelLarge.merge(MoneyTextStyle), color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(Spacing.xs))
+        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+      }
+      Text(
+        text = stringResource(R.string.bought_at, row.purchaseDate.compact(), warehouseLabel(row.warehouseName, row.warehouseNumber)),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Spacer(Modifier.height(Spacing.md))
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(Money.format(row.netUnitCents), style = MaterialTheme.typography.bodyLarge.merge(MoneyTextStyle))
+        Icon(
+          Icons.AutoMirrored.Outlined.ArrowForward,
+          contentDescription = stringResource(R.string.cd_now),
+          modifier = Modifier.padding(horizontal = Spacing.xs).size(18.dp),
+        )
+        val sale =
+          row.estimatedSaleCents?.let { Money.format(it) }
+            ?: if (row.promoType == PromoType.AMOUNT_OFF) "-${Money.format(row.discountCents ?: 0)}" else ""
+        Text(sale, style = MaterialTheme.typography.bodyLarge.merge(MoneyTextStyle))
+        Spacer(Modifier.weight(1f))
+        Column(horizontalAlignment = Alignment.End) {
+          Text(
+            stringResource(R.string.save_amount, Money.format(row.totalSavingsCents)),
+            style = MaterialTheme.typography.titleLarge.merge(MoneyTextStyle),
+            color = AppTheme.extended.savings,
+          )
+          if (row.qty > 1) {
+            Text(
+              stringResource(R.string.per_unit_times, Money.format(row.savingsPerUnitCents), minOf(row.qty, row.quantityLimit ?: row.qty)),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+      Spacer(Modifier.height(Spacing.sm))
+      Text(
+        text = "${DealSources.label(row.dealSource)}: ${row.dealTitle} · ${row.promoStart.compact()}–${row.promoEnd?.compact() ?: "?"}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        modifier = Modifier.padding(top = Spacing.sm),
+      ) {
+        row.quantityLimit?.let {
+          Pill(stringResource(R.string.limit_n, it), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+        if (row.matchType.needsVerification) {
+          Pill(
+            stringResource(R.string.auto_matched_verify),
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            icon = Icons.Outlined.Info,
+          )
+        }
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (row.sourceUrl.isNotEmpty()) {
+          TextButton(onClick = { onOpenUrl(row.sourceUrl) }) {
+            Icon(Icons.Outlined.ImageSearch, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(Spacing.xs))
+            Text(stringResource(R.string.action_view_coupon))
+          }
+          Spacer(Modifier.weight(1f))
+        }
+        TextButton(onClick = onDismiss) { Text(dismissLabel) }
+        Spacer(Modifier.width(Spacing.sm))
+        FilledTonalButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) { Text(adjustLabel) }
+      }
+    }
+  }
+}
+
+fun warehouseLabel(
+  name: String,
+  number: String,
+): String =
+  when {
+    name.isNotBlank() && number.isNotBlank() -> "$name #$number"
+    name.isNotBlank() -> name
+    number.isNotBlank() -> "Warehouse #$number"
+    else -> "Costco"
+  }
+
+@Composable
+private fun MarkAdjustedDialog(
+  row: AdjustmentRow,
+  onDismiss: () -> Unit,
+  onConfirm: (Long) -> Unit,
+) {
+  var text by rememberSaveable { mutableStateOf(Money.plain(row.totalSavingsCents)) }
+  val cents = Money.parseCents(text)
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.dialog_adjusted_title)) },
+    text = {
+      Column {
+        Text(stringResource(R.string.dialog_adjusted_body, row.description))
+        Spacer(Modifier.height(Spacing.md))
+        OutlinedTextField(
+          value = text,
+          onValueChange = { text = it },
+          label = { Text(stringResource(R.string.field_refund)) },
+          prefix = { Text("$") },
+          singleLine = true,
+          isError = cents == null || cents < 0,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        )
+      }
+    },
+    confirmButton = {
+      TextButton(enabled = cents != null && cents >= 0, onClick = { cents?.let(onConfirm) }) {
+        Text(stringResource(R.string.action_save))
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+  )
+}

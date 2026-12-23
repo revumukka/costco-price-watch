@@ -27,7 +27,9 @@ val hasReleaseKeystore =
 
 android {
   namespace = "com.revanthmukka.costcopricewatch"
-  compileSdk = 37
+  compileSdk {
+    version = release(37) { minorApiLevel = 2 }
+  }
 
   defaultConfig {
     applicationId = "com.revanthmukka.costcopricewatch"
@@ -147,6 +149,8 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.webkit)
+  implementation(libs.glance.appwidget)
+  implementation(libs.glance.material3)
 
   implementation(libs.hilt.android)
   ksp(libs.hilt.compiler)

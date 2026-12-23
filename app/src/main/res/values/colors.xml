@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_blue">#FF005BAC</color>
+    <color name="brand_red">#FFC0182B</color>
+    <color name="icon_background">#FF005BAC</color>
+    <color name="splash_background">#FFF9F9FF</color>
+    <color name="window_background">#FFF9F9FF</color>
+</resources>

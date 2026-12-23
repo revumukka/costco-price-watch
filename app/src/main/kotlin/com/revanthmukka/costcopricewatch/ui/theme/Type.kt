@@ -4,33 +4,42 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Set of Material typography styles to start with
-val Typography =
+private val base = Typography()
+
+/** Refined type scale: tighter, heavier display/headline styles for money, calm body text. */
+val AppTypography =
   Typography(
-    bodyLarge =
-      TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.5.sp,
-      )
-    /* Other default text styles to override
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
-    )
-    */
+    displayLarge = base.displayLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
+    displayMedium = base.displayMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
+    displaySmall = base.displaySmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.25).sp),
+    headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.SemiBold),
+    headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+    titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+    titleSmall = base.titleSmall.copy(fontWeight = FontWeight.Medium),
+    bodyLarge = base.bodyLarge,
+    bodyMedium = base.bodyMedium,
+    bodySmall = base.bodySmall,
+    labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+    labelMedium = base.labelMedium.copy(fontWeight = FontWeight.Medium),
+    labelSmall = base.labelSmall.copy(fontWeight = FontWeight.Medium),
   )
+
+/** Tabular figures keep animated money from jittering. */
+val MoneyTextStyle = TextStyle(fontFamily = FontFamily.Default, fontFeatureSettings = "tnum")
+
+/** Spacing tokens (4 dp grid). */
+object Spacing {
+  val xs = 4.dp
+  val sm = 8.dp
+  val md = 12.dp
+  val lg = 16.dp
+  val xl = 24.dp
+  val xxl = 32.dp
+  val cardMinWidth = 340.dp
+  val contentMaxWidth = 840.dp
+}

@@ -1,0 +1,412 @@
+package com.revanthmukka.costcopricewatch.ui.sync
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.ui.theme.AppTheme
+import com.revanthmukka.costcopricewatch.ui.theme.Spacing
+import kotlinx.coroutines.delay
+
+/**
+ * "Sync from Costco": the user signs in to costco.com THEMSELVES in this WebView (including any
+ * MFA or CAPTCHA, which the app never touches). Credentials are never read or stored. Once a
+ * session exists, the importer script runs inside the costco.com page and posts receipts back
+ * through a bridge that only the https://www.costco.com origin can reach.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CostcoSyncScreen(
+  onBack: () -> Unit,
+  onDone: () -> Unit,
+  viewModel: CostcoSyncViewModel = hiltViewModel(),
+) {
+  val state by viewModel.state.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  var webView by remember { mutableStateOf<WebView?>(null) }
+  var loadingProgress by remember { mutableIntStateOf(0) }
+  var canGoBack by remember { mutableStateOf(false) }
+  var menuOpen by rememberSaveable { mutableStateOf(false) }
+  val onMessage by rememberUpdatedState(viewModel::onBridgeMessage)
+  val onPage by rememberUpdatedState(viewModel::onPage)
+
+  val saveRaw =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+      if (uri != null) viewModel.saveRawExport(uri)
+    }
+
+  LaunchedEffect(viewModel, webView) {
+    val view = webView ?: return@LaunchedEffect
+    viewModel.scriptFlow.collect { script -> view.evaluateJavascript(script, null) }
+  }
+  // SPA navigations don't always fire page callbacks, so re-check the session periodically.
+  LaunchedEffect(webView) {
+    val view = webView ?: return@LaunchedEffect
+    while (true) {
+      probeSession(view) { host, signedIn -> onPage(host, signedIn) }
+      delay(2_500)
+    }
+  }
+  BackHandler(enabled = canGoBack) { webView?.goBack() }
+  DisposableEffect(Unit) {
+    onDispose {
+      webView?.apply {
+        stopLoading()
+        destroy()
+      }
+    }
+  }
+
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        title = {
+          Column {
+            Text(stringResource(R.string.sync_title))
+            Text(
+              stringResource(R.string.sync_subtitle),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        },
+        navigationIcon = {
+          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.action_back)) }
+        },
+        actions = {
+          IconButton(onClick = { webView?.reload() }) { Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.action_reload)) }
+          IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.action_more)) }
+          DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.open_orders_page)) },
+              onClick = {
+                menuOpen = false
+                webView?.loadUrl(BridgeProtocol.ORDERS_URL)
+              },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.save_raw_json)) },
+              enabled = state.hasRawExport,
+              onClick = {
+                menuOpen = false
+                saveRaw.launch("costco-receipts.json")
+              },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.action_sign_out_costco)) },
+              onClick = {
+                menuOpen = false
+                CookieManager.getInstance().removeAllCookies { webView?.loadUrl(BridgeProtocol.SIGN_IN_URL) }
+                android.webkit.WebStorage.getInstance().deleteAllData()
+              },
+            )
+          }
+        },
+      )
+    },
+    bottomBar = {
+      SyncPanel(
+        state = state,
+        onImport = viewModel::startImport,
+        onRetry = viewModel::reset,
+        onDone = onDone,
+      )
+    },
+  ) { padding ->
+    Column(Modifier.fillMaxSize().padding(padding)) {
+      if (loadingProgress in 1..99) {
+        LinearProgressIndicator(progress = { loadingProgress / 100f }, modifier = Modifier.fillMaxWidth())
+      }
+      AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { ctx ->
+          createCostcoWebView(
+            ctx,
+            onMessage = { onMessage(it) },
+            onProgress = { loadingProgress = it },
+            onNavigated = { view ->
+              canGoBack = view.canGoBack()
+              probeSession(view) { host, signedIn -> onPage(host, signedIn) }
+            },
+            onExternal = { uri -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } },
+          ).also {
+            webView = it
+            it.loadUrl(BridgeProtocol.SIGN_IN_URL)
+          }
+        },
+      )
+    }
+  }
+}
+
+@Composable
+private fun SyncPanel(
+  state: CostcoSyncState,
+  onImport: () -> Unit,
+  onRetry: () -> Unit,
+  onDone: () -> Unit,
+) {
+  Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .navigationBarsPadding()
+        .imePadding()
+        .padding(Spacing.lg)
+        .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+      when (val phase = state.phase) {
+        SyncPhase.Browsing -> {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+              if (state.signedIn) Icons.Outlined.CheckCircle else Icons.Outlined.Lock,
+              contentDescription = null,
+              tint = if (state.signedIn) AppTheme.extended.savings else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(Spacing.sm))
+            Text(
+              stringResource(if (state.signedIn) R.string.sync_signed_in else R.string.sync_sign_in_hint),
+              style = MaterialTheme.typography.bodyMedium,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          Spacer(Modifier.height(Spacing.md))
+          Button(onClick = onImport, enabled = state.onCostcoHost, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.action_import_receipts))
+          }
+          Text(
+            stringResource(R.string.sync_privacy_note),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = Spacing.sm),
+          )
+        }
+        is SyncPhase.Importing -> {
+          Text(phase.message, style = MaterialTheme.typography.bodyMedium)
+          Spacer(Modifier.height(Spacing.sm))
+          if (phase.progress != null) {
+            LinearProgressIndicator(progress = { phase.progress }, modifier = Modifier.fillMaxWidth())
+          } else {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+          }
+          Text(
+            stringResource(R.string.sync_received, state.received),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = Spacing.sm),
+          )
+        }
+        is SyncPhase.Done -> {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = AppTheme.extended.savings)
+            Spacer(Modifier.width(Spacing.sm))
+            Text(phase.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+          }
+          Spacer(Modifier.height(Spacing.md))
+          Row {
+            OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_sync_again)) }
+            Spacer(Modifier.width(Spacing.sm))
+            Button(onClick = onDone, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_see_adjustments)) }
+          }
+        }
+        is SyncPhase.Failed -> {
+          Row(verticalAlignment = Alignment.Top) {
+            Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.width(Spacing.sm))
+            Text(phase.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+          }
+          AnimatedVisibility(state.log.isNotEmpty()) {
+            Text(
+              state.log.takeLast(3).joinToString("\n"),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(top = Spacing.sm),
+            )
+          }
+          TextButton(onClick = onRetry) { Text(stringResource(R.string.action_try_again)) }
+        }
+      }
+    }
+  }
+}
+
+private fun probeSession(
+  view: WebView,
+  onResult: (String?, Boolean) -> Unit,
+) {
+  val host = view.url?.let { Uri.parse(it).host }
+  if (host != BridgeProtocol.ALLOWED_HOST) {
+    onResult(host, false)
+    return
+  }
+  view.evaluateJavascript(BridgeProtocol.SESSION_PROBE) { result -> onResult(host, result == "true") }
+}
+
+/** Fallback bridge for WebView builds without WebMessageListener; verifies the page origin itself. */
+private class LegacyBridge(
+  private val currentUrl: () -> String?,
+  private val onMessage: (String) -> Unit,
+) {
+  private val main = Handler(Looper.getMainLooper())
+
+  @JavascriptInterface
+  fun postMessage(data: String) {
+    main.post {
+      val host = currentUrl()?.let { Uri.parse(it).host }
+      if (host == BridgeProtocol.ALLOWED_HOST) onMessage(data)
+    }
+  }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+private fun createCostcoWebView(
+  context: Context,
+  onMessage: (String) -> Unit,
+  onProgress: (Int) -> Unit,
+  onNavigated: (WebView) -> Unit,
+  onExternal: (Uri) -> Unit,
+): WebView {
+  val view = WebView(context)
+  view.settings.apply {
+    javaScriptEnabled = true // required by costco.com sign-in; the bridge is origin-restricted below
+    domStorageEnabled = true
+    allowFileAccess = false
+    allowContentAccess = false
+    javaScriptCanOpenWindowsAutomatically = false
+    setSupportMultipleWindows(false)
+    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+    // A normal Chrome-like user agent (drops the WebView "wv" marker).
+    userAgentString = userAgentString.replace("; wv", "").replace(" Version/4.0", "")
+  }
+  if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
+    WebSettingsCompat.setSafeBrowsingEnabled(view.settings, true)
+  }
+  CookieManager.getInstance().apply {
+    setAcceptCookie(true)
+    setAcceptThirdPartyCookies(view, true)
+  }
+
+  if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+    WebViewCompat.addWebMessageListener(
+      view,
+      BridgeProtocol.BRIDGE_NAME,
+      setOf(BridgeProtocol.ALLOWED_ORIGIN),
+    ) { _, message, _, isMainFrame, _ ->
+      if (isMainFrame) message.data?.let(onMessage)
+    }
+  } else {
+    view.addJavascriptInterface(LegacyBridge({ view.url }, onMessage), BridgeProtocol.BRIDGE_NAME)
+  }
+
+  view.webViewClient =
+    object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(
+        v: WebView,
+        request: WebResourceRequest,
+      ): Boolean {
+        val uri = request.url
+        return when (uri.scheme) {
+          "https" -> false
+          else -> {
+            onExternal(uri) // mailto:, tel:, intent:, http: etc. never load inside the WebView
+            true
+          }
+        }
+      }
+
+      override fun onPageFinished(
+        v: WebView,
+        url: String?,
+      ) {
+        onNavigated(v)
+      }
+
+      override fun doUpdateVisitedHistory(
+        v: WebView,
+        url: String?,
+        isReload: Boolean,
+      ) {
+        onNavigated(v)
+      }
+    }
+  view.webChromeClient =
+    object : android.webkit.WebChromeClient() {
+      override fun onProgressChanged(
+        v: WebView,
+        newProgress: Int,
+      ) {
+        onProgress(newProgress)
+      }
+    }
+  return view
+}
