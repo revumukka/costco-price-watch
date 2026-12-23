@@ -9,7 +9,9 @@ import com.revanthmukka.costcopricewatch.data.settings.SettingsRepository
 import com.revanthmukka.costcopricewatch.ui.common.DocumentReader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -64,6 +66,8 @@ class CostcoSyncViewModel
 
     private val collected = mutableListOf<JsonElement>()
     private var lastExport: String? = null
+    private var lastMessageAt = 0L
+    private var watchdog: Job? = null
 
     fun onPage(
       host: String?,
@@ -79,11 +83,44 @@ class CostcoSyncViewModel
         collected.clear()
         _state.update { it.copy(phase = SyncPhase.Importing("Starting…", null), received = 0, log = emptyList()) }
         val template = documents.asset("costco_receipts.js")
+        lastMessageAt = 0L
         scripts.send(BridgeProtocol.script(template, settings.current().receiptLookbackMonths))
+        startWatchdog()
       }
     }
 
+    /** Never leave the user staring at a spinner if the page stops answering. */
+    private fun startWatchdog() {
+      watchdog?.cancel()
+      val started = System.currentTimeMillis()
+      watchdog =
+        viewModelScope.launch {
+          while (_state.value.phase is SyncPhase.Importing) {
+            delay(WATCHDOG_TICK_MS)
+            val now = System.currentTimeMillis()
+            val silentFor = now - (if (lastMessageAt == 0L) started else lastMessageAt)
+            val limit = if (lastMessageAt == 0L) FIRST_MESSAGE_TIMEOUT_MS else INACTIVITY_TIMEOUT_MS
+            if (_state.value.phase is SyncPhase.Importing && silentFor > limit && lastExport == null) {
+              if (collected.isNotEmpty()) {
+                finish("The Costco page stopped responding.")
+              } else {
+                _state.update {
+                  it.copy(
+                    phase =
+                      SyncPhase.Failed(
+                        "The Costco page didn't respond. Make sure you're on www.costco.com and signed in, then try again.",
+                      ),
+                  )
+                }
+              }
+              break
+            }
+          }
+        }
+    }
+
     fun onBridgeMessage(raw: String) {
+      lastMessageAt = System.currentTimeMillis()
       when (val msg = BridgeProtocol.parse(raw)) {
         null -> Unit
         is BridgeMessage.Progress ->
@@ -111,6 +148,7 @@ class CostcoSyncViewModel
       errorNote: String?,
       detailFailures: Int = 0,
     ) {
+      watchdog?.cancel()
       val payload = BridgeProtocol.wrap(collected.toList())
       lastExport = payload
       _state.update { it.copy(phase = SyncPhase.Importing("Saving receipts…", 1f), hasRawExport = true) }
@@ -136,7 +174,15 @@ class CostcoSyncViewModel
     }
 
     fun reset() {
-      _state.update { it.copy(phase = SyncPhase.Browsing) }
+      watchdog?.cancel()
+      lastExport = null
+      _state.update { it.copy(phase = SyncPhase.Browsing, hasRawExport = false) }
+    }
+
+    private companion object {
+      const val WATCHDOG_TICK_MS = 2_000L
+      const val FIRST_MESSAGE_TIMEOUT_MS = 20_000L
+      const val INACTIVITY_TIMEOUT_MS = 90_000L
     }
 
     /** Saves the raw JSON from the last sync (handy when Costco changes its format). */

@@ -193,7 +193,7 @@ fun AdjustmentsScreen(
 }
 
 @Composable
-private fun AdjustmentGrid(
+internal fun AdjustmentGrid(
   state: AdjustmentsUiState,
   modifier: Modifier,
   showSummary: Boolean,
@@ -211,7 +211,7 @@ private fun AdjustmentGrid(
     horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     verticalArrangement = Arrangement.spacedBy(Spacing.md),
   ) {
-    if (showSummary) {
+    if (showSummary && (state.receiptCount > 0 || state.rows.isNotEmpty())) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "summary") { SummaryCard(state.summary) }
     }
     if (state.rows.isEmpty()) {

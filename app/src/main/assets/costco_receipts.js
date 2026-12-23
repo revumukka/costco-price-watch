@@ -40,6 +40,7 @@
   var legacyFields = fieldSet();
   var detailFields = fieldSet();
   var mode = 'counts';
+  var credentialsMode = null;
   var useIso = false;
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -74,9 +75,8 @@
     if (!token) { throw new Error('NOT_SIGNED_IN: No Costco session was found on this page. Please sign in first.'); }
     var clientId = '';
     try { clientId = localStorage.getItem('clientID') || ''; } catch (e) { clientId = ''; }
-    var resp = await fetch(ENDPOINT, {
+    var init = {
       method: 'POST',
-      credentials: 'include',
       headers: {
         'Content-Type': 'application/json-patch+json',
         'Costco.Env': 'ecom',
@@ -86,7 +86,19 @@
         'Costco-X-Authorization': 'Bearer ' + token
       },
       body: JSON.stringify({ query: query, variables: variables })
-    });
+    };
+    if (credentialsMode) { init.credentials = credentialsMode; }
+    var resp;
+    try {
+      resp = await fetch(ENDPOINT, init);
+    } catch (netErr) {
+      /* Same request the Orders page makes; if CORS rejects the cookie-less form, retry once with cookies. */
+      if (!credentialsMode) {
+        credentialsMode = 'include';
+        return gql(query, variables);
+      }
+      throw netErr;
+    }
     if (resp.status === 401 || resp.status === 403) {
       throw new Error('AUTH_EXPIRED: Costco did not accept the session (HTTP ' + resp.status + '). Please sign in again.');
     }

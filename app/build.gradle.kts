@@ -38,6 +38,8 @@ android {
     versionCode = 1
     versionName = "1.0.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    // Galaxy Z Fold devices are arm64; x86_64 keeps the APK usable on emulators.
+    ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
   }
 
   signingConfigs {
@@ -78,7 +80,7 @@ android {
   lint {
     abortOnError = true
     checkDependencies = true
-    warningsAsErrors = false
+    warningsAsErrors = true
     // Important correctness/security checks are promoted to errors.
     error +=
       listOf(
@@ -106,11 +108,19 @@ android {
 
   testOptions {
     unitTests.isReturnDefaultValues = true
+    unitTests.isIncludeAndroidResources = true
   }
 }
 
 kotlin {
   jvmToolchain(17)
+}
+
+// `./gradlew :app:testDebugUnitTest -Proborazzi.record=true` regenerates docs/screenshots/.
+val recordScreenshots = providers.gradleProperty("roborazzi.record").orElse("false")
+tasks.withType<Test>().configureEach {
+  systemProperty("roborazzi.test.record", recordScreenshots.get())
+  maxHeapSize = "2g"
 }
 
 room {
@@ -165,6 +175,10 @@ dependencies {
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.robolectric)
+  testImplementation(libs.roborazzi)
+  testImplementation(libs.roborazzi.compose)
+  testImplementation(libs.androidx.compose.ui.test.junit4)
 
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   debugImplementation(libs.androidx.compose.ui.test.manifest)

@@ -184,7 +184,10 @@
     <string name="sync_sign_in_hint">Sign in to costco.com above and complete any verification yourself.</string>
     <string name="action_import_receipts">I\'m signed in, import receipts</string>
     <string name="sync_privacy_note">Your password goes only to costco.com and is never stored by this app.</string>
-    <string name="sync_received">%1$d receipts received</string>
+    <plurals name="sync_received">
+        <item quantity="one">%d receipt received</item>
+        <item quantity="other">%d receipts received</item>
+    </plurals>
     <string name="action_sync_again">Sync again</string>
     <string name="action_see_adjustments">See adjustments</string>
     <string name="action_try_again">Try again</string>

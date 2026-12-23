@@ -12,6 +12,17 @@ you have left.
 It is the phone port of the self-hosted
 [Costco Adjust](../costco-adjust) web app.
 
+| Cover screen | Dark mode | Inner screen (Fold) |
+| --- | --- | --- |
+| ![Adjustments on the cover screen](docs/screenshots/adjustments-cover-light.png) | ![Dark mode](docs/screenshots/adjustments-cover-dark.png) | ![Inner screen](docs/screenshots/adjustments-inner-light.png) |
+
+| First run | Empty state |
+| --- | --- |
+| ![Onboarding](docs/screenshots/onboarding.png) | ![Empty state](docs/screenshots/empty-state.png) |
+
+Screenshots are rendered on the JVM by Robolectric + Roborazzi from the real Compose UI
+(`./gradlew :app:testDebugUnitTest -Proborazzi.record=true`).
+
 ## Features
 
 - **Sync from Costco**: sign in to costco.com yourself inside the app, then import the last
@@ -92,6 +103,7 @@ Requirements: JDK 17, Android SDK with `platforms;android-37.2` and `build-tools
 ./gradlew ktlintCheck :app:lintDebug            # code style + Android Lint
 ./gradlew :app:assembleDebug                    # debug APK
 ./gradlew :app:assembleRelease                  # signed, minified release APK
+swift tools/importer-test/run.swift             # macOS: run the Costco importer script against a mocked costco.com
 ```
 
 ### Release signing

@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,12 +62,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebSettingsCompat
@@ -94,6 +97,7 @@ fun CostcoSyncScreen(
   val context = LocalContext.current
   var webView by remember { mutableStateOf<WebView?>(null) }
   var loadingProgress by remember { mutableIntStateOf(0) }
+  var webGeneration by remember { mutableIntStateOf(0) }
   var canGoBack by remember { mutableStateOf(false) }
   var menuOpen by rememberSaveable { mutableStateOf(false) }
   val onMessage by rememberUpdatedState(viewModel::onBridgeMessage)
@@ -186,24 +190,34 @@ fun CostcoSyncScreen(
       if (loadingProgress in 1..99) {
         LinearProgressIndicator(progress = { loadingProgress / 100f }, modifier = Modifier.fillMaxWidth())
       }
-      AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-          createCostcoWebView(
-            ctx,
-            onMessage = { onMessage(it) },
-            onProgress = { loadingProgress = it },
-            onNavigated = { view ->
-              canGoBack = view.canGoBack()
-              probeSession(view) { host, signedIn -> onPage(host, signedIn) }
-            },
-            onExternal = { uri -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } },
-          ).also {
-            webView = it
-            it.loadUrl(BridgeProtocol.SIGN_IN_URL)
-          }
-        },
-      )
+      key(webGeneration) {
+        AndroidView(
+          modifier = Modifier.fillMaxSize(),
+          factory = { ctx ->
+            createCostcoWebView(
+              ctx,
+              onMessage = { onMessage(it) },
+              onProgress = { loadingProgress = it },
+              onNavigated = { view ->
+                canGoBack = view.canGoBack()
+                probeSession(view) { host, signedIn -> onPage(host, signedIn) }
+              },
+              onExternal = { uri -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } },
+              onRendererGone = {
+                webView?.let { dead ->
+                  (dead.parent as? android.view.ViewGroup)?.removeView(dead)
+                  dead.destroy()
+                }
+                webView = null
+                webGeneration++
+              },
+            ).also {
+              webView = it
+              it.loadUrl(BridgeProtocol.SIGN_IN_URL)
+            }
+          },
+        )
+      }
     }
   }
 }
@@ -260,7 +274,7 @@ private fun SyncPanel(
             LinearProgressIndicator(Modifier.fillMaxWidth())
           }
           Text(
-            stringResource(R.string.sync_received, state.received),
+            pluralStringResource(R.plurals.sync_received, state.received, state.received),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = Spacing.sm),
@@ -304,7 +318,7 @@ private fun probeSession(
   view: WebView,
   onResult: (String?, Boolean) -> Unit,
 ) {
-  val host = view.url?.let { Uri.parse(it).host }
+  val host = view.url?.toUri()?.host
   if (host != BridgeProtocol.ALLOWED_HOST) {
     onResult(host, false)
     return
@@ -322,7 +336,7 @@ private class LegacyBridge(
   @JavascriptInterface
   fun postMessage(data: String) {
     main.post {
-      val host = currentUrl()?.let { Uri.parse(it).host }
+      val host = currentUrl()?.toUri()?.host
       if (host == BridgeProtocol.ALLOWED_HOST) onMessage(data)
     }
   }
@@ -335,6 +349,7 @@ private fun createCostcoWebView(
   onProgress: (Int) -> Unit,
   onNavigated: (WebView) -> Unit,
   onExternal: (Uri) -> Unit,
+  onRendererGone: () -> Unit,
 ): WebView {
   val view = WebView(context)
   view.settings.apply {
@@ -389,6 +404,15 @@ private fun createCostcoWebView(
         url: String?,
       ) {
         onNavigated(v)
+      }
+
+      override fun onRenderProcessGone(
+        v: WebView,
+        detail: android.webkit.RenderProcessGoneDetail?,
+      ): Boolean {
+        // The page crashed or was killed for memory: drop this WebView and let the UI build a new one.
+        onRendererGone()
+        return true
       }
 
       override fun doUpdateVisitedHistory(
