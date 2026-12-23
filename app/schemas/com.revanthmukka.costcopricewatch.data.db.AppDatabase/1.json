@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "e2db2d23d64bd75102fed55e2d055b31",
+    "identityHash": "70d340baa3454b6ddce254b9208f8047",
     "entities": [
       {
         "tableName": "receipts",
@@ -201,7 +201,7 @@
       },
       {
         "tableName": "deals",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `itemNumber` TEXT NOT NULL, `itemName` TEXT NOT NULL, `source` TEXT NOT NULL, `promoType` TEXT NOT NULL, `discountCents` INTEGER, `promoPriceCents` INTEGER, `promoStart` TEXT NOT NULL, `promoEnd` TEXT, `quantityLimit` INTEGER, `sourceUrl` TEXT NOT NULL, `notes` TEXT NOT NULL, `matchMode` TEXT NOT NULL, `matchKeywords` TEXT NOT NULL, `dedupKey` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `itemNumber` TEXT NOT NULL, `itemName` TEXT NOT NULL, `source` TEXT NOT NULL, `promoType` TEXT NOT NULL, `discountCents` INTEGER, `promoPriceCents` INTEGER, `promoStart` TEXT NOT NULL, `promoEnd` TEXT, `quantityLimit` INTEGER, `sourceUrl` TEXT NOT NULL, `notes` TEXT NOT NULL, `matchMode` TEXT NOT NULL, `matchKeywords` TEXT NOT NULL, `dedupKey` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, `ocrText` TEXT NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -293,6 +293,12 @@
             "fieldPath": "fetchedAt",
             "columnName": "fetchedAt",
             "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ocrText",
+            "columnName": "ocrText",
+            "affinity": "TEXT",
             "notNull": true
           }
         ],
@@ -559,7 +565,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e2db2d23d64bd75102fed55e2d055b31')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '70d340baa3454b6ddce254b9208f8047')"
     ]
   }
 }

@@ -19,3 +19,11 @@
 # Keep line numbers for readable crash traces.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# ML Kit discovers its components reflectively through no-arg constructors; R8 full mode would strip
+# them (seen as "Could not instantiate ...Registrar" and OCR failing in release builds only).
+-keepclassmembers class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_text_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_common.** { *; }

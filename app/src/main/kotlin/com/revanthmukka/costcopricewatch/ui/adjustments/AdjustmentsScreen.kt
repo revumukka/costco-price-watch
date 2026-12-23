@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -100,6 +101,7 @@ import com.revanthmukka.costcopricewatch.domain.DealSources
 import com.revanthmukka.costcopricewatch.domain.Money
 import com.revanthmukka.costcopricewatch.domain.PromoType
 import com.revanthmukka.costcopricewatch.ui.common.AnimatedMoney
+import com.revanthmukka.costcopricewatch.ui.common.CouponSheet
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
 import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.Pill
@@ -176,26 +178,19 @@ fun AdjustmentsScreen(
       onRefresh = viewModel::refresh,
       modifier = Modifier.fillMaxSize().padding(padding),
     ) {
-      val tabletop = currentWindowAdaptiveInfoV2().windowPosture.isTabletop
-      when {
-        state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        tabletop ->
-          Column(Modifier.fillMaxSize()) {
-            // Fold half-open on a table: summary on the top half, list on the bottom half.
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-              SummaryCard(state.summary, Modifier.padding(Spacing.lg))
-            }
-            AdjustmentGrid(state, Modifier.weight(1f), showSummary = false, onCopy, onAdjust = { adjusting = it.id }, onDismiss = {
-              haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-              viewModel.dismiss(it)
-            }, onOpenUrl = { runCatching { uriHandler.openUri(it) } }, onOpenSync = onOpenSync, onOpenDeals = onOpenDeals)
-          }
-        else ->
-          AdjustmentGrid(state, Modifier.fillMaxSize(), showSummary = true, onCopy, onAdjust = { adjusting = it.id }, onDismiss = {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            viewModel.dismiss(it)
-          }, onOpenUrl = { runCatching { uriHandler.openUri(it) } }, onOpenSync = onOpenSync, onOpenDeals = onOpenDeals)
-      }
+      AdjustmentsBody(
+        state = state,
+        tabletop = currentWindowAdaptiveInfoV2().windowPosture.isTabletop,
+        onCopy = onCopy,
+        onAdjust = { adjusting = it.id },
+        onDismiss = {
+          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+          viewModel.dismiss(it)
+        },
+        onOpenUrl = { runCatching { uriHandler.openUri(it) } },
+        onOpenSync = onOpenSync,
+        onOpenDeals = onOpenDeals,
+      )
     }
   }
 
@@ -210,6 +205,32 @@ fun AdjustmentsScreen(
         adjusting = null
       },
     )
+  }
+}
+
+/** Stateless body; in tabletop posture the total sits above the hinge and the list below it. */
+@Composable
+internal fun AdjustmentsBody(
+  state: AdjustmentsUiState,
+  tabletop: Boolean,
+  onCopy: (String) -> Unit,
+  onAdjust: (AdjustmentRow) -> Unit,
+  onDismiss: (AdjustmentRow) -> Unit,
+  onOpenUrl: (String) -> Unit,
+  onOpenSync: () -> Unit,
+  onOpenDeals: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  when {
+    state.loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    tabletop ->
+      Column(modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+          SummaryCard(state.summary, Modifier.padding(Spacing.lg).widthIn(max = Spacing.contentMaxWidth))
+        }
+        AdjustmentGrid(state, Modifier.weight(1f), false, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals)
+      }
+    else -> AdjustmentGrid(state, modifier.fillMaxSize(), true, onCopy, onAdjust, onDismiss, onOpenUrl, onOpenSync, onOpenDeals)
   }
 }
 
@@ -345,6 +366,17 @@ fun AdjustmentCard(
   val adjustLabel = stringResource(R.string.action_mark_adjusted)
   val dismissLabel = stringResource(R.string.action_dismiss)
   var menuOpen by remember { mutableStateOf(false) }
+  var showCoupon by rememberSaveable { mutableStateOf(false) }
+  if (showCoupon) {
+    CouponSheet(
+      title = row.dealTitle,
+      details = "${DealSources.label(row.dealSource)} · ${row.promoStart.compact()}–${row.promoEnd?.compact() ?: "?"}",
+      ocrText = row.dealOcrText,
+      sourceUrl = row.sourceUrl,
+      onOpenUrl = onOpenUrl,
+      onDismiss = { showCoupon = false },
+    )
+  }
   ElevatedCard(
     modifier =
       modifier
@@ -408,7 +440,7 @@ fun AdjustmentCard(
           if (row.sourceUrl.isNotEmpty()) {
             DropdownMenuItem(text = { Text(stringResource(R.string.action_view_coupon)) }, onClick = {
               menuOpen = false
-              onOpenUrl(row.sourceUrl)
+              showCoupon = true
             })
           }
         }
@@ -491,7 +523,7 @@ fun AdjustmentCard(
         text = "${DealSources.label(row.dealSource)}: ${row.dealTitle} · ${row.promoStart.compact()}–${row.promoEnd?.compact() ?: "?"}",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 2,
+        maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
       FlowRow(
@@ -511,22 +543,22 @@ fun AdjustmentCard(
           )
         }
       }
-      Row(
+      // Wraps onto a second line in narrow cards (cover screen, split screen, large fonts).
+      FlowRow(
         modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        itemVerticalAlignment = Alignment.CenterVertically,
       ) {
         if (row.sourceUrl.isNotEmpty()) {
-          TextButton(onClick = { onOpenUrl(row.sourceUrl) }) {
+          TextButton(onClick = { showCoupon = true }) {
             Icon(Icons.Outlined.ImageSearch, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(Spacing.xs))
-            Text(stringResource(R.string.action_view_coupon))
+            Text(stringResource(R.string.action_view_coupon), maxLines = 1)
           }
-          Spacer(Modifier.weight(1f))
         }
-        TextButton(onClick = onDismiss) { Text(dismissLabel) }
-        Spacer(Modifier.width(Spacing.sm))
-        FilledTonalButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) { Text(adjustLabel) }
+        TextButton(onClick = onDismiss) { Text(dismissLabel, maxLines = 1) }
+        FilledTonalButton(onClick = onAdjust, enabled = row.status == AdjustmentStatus.ELIGIBLE) { Text(adjustLabel, maxLines = 1) }
       }
     }
   }

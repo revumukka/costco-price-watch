@@ -21,7 +21,10 @@ data class OcrWord(
 
 data class RawCouponCard(
   val discountCents: Long,
+  /** Cleaned, display-ready title (see [CouponTitleCleaner]). */
   val title: String,
+  /** The OCR text the title came from, kept for the "View coupon" sheet. */
+  val rawTitle: String,
   val itemNumbers: List<String>,
   val variableItems: Boolean,
   val keywords: List<String>,
@@ -44,7 +47,8 @@ object CouponCardParser {
   private val saveAmountRe = Regex("""^\$?(\d{1,4}(?:\.\d{2})?)[*?]?\s*$""")
   private val glued = Regex("""^SAVE[:\s]*([S$]?\d{1,4}(?:\.\d{2})?)[*?.,]*$""", RegexOption.IGNORE_CASE)
   private val cutoffRe = Regex("""\b(?:Item|Items|LIMIT|Warehouse|Sizes|Selection)\b""", RegexOption.IGNORE_CASE)
-  private val leadInRe = Regex("""^(?:SAVE|Online|\+Online|Business|Center|\+Business)\s+""", RegexOption.IGNORE_CASE)
+  private val leadInRe =
+    Regex("""^(?:SAVE|OFF|Online|\+Online|Business|Center|\+Business|[S$]\d{1,4}(?:\.\d{2})?[*?]?|\d{1,4}(?:\.\d{2})?[*?])\s+""", RegexOption.IGNORE_CASE)
   private val itemsAttachedRe = Regex("""\bItem(?:s|\s*#)?\s*:?\s*([\d,\s/]{6,40})""", RegexOption.IGNORE_CASE)
   private val variableRe = Regex("""item\s+numbers?\s+vary""", RegexOption.IGNORE_CASE)
   private val limitRe = Regex("""\bLIMIT\s+(\d{1,2})\b""", RegexOption.IGNORE_CASE)
@@ -100,7 +104,8 @@ object CouponCardParser {
 
       val cutoff = cutoffRe.split(zoneText, limit = 2).first()
       var title = cutoff.replace(Regex("\\s+"), " ").trim(' ', '-', '*', '.', ',', ':', '|', '®', '™')
-      title = leadInRe.replace(title, "").trim()
+      // Strip badge leftovers such as "$2*", "SAVE", "OFF" that OCR places at the start of the title.
+      repeat(3) { title = leadInRe.replace(title, "").trim() }
       if (title.length > 90) title = title.take(90).substringBeforeLast(' ')
 
       val itemNums = LinkedHashSet<String>()
@@ -109,6 +114,8 @@ object CouponCardParser {
       }
       val variable = variableRe.containsMatchIn(zoneText)
       val keywords = Keywords.extractBrandKeywords(title.ifEmpty { zoneText })
+      val rawTitle = title
+      val cleanTitle = CouponTitleCleaner.clean(title)
       val limit = limitRe.find(zoneText)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..50 }
 
       if (itemNums.isEmpty() && !variable && keywords.isEmpty()) continue
@@ -116,7 +123,8 @@ object CouponCardParser {
       cards +=
         RawCouponCard(
           discountCents = b.cents,
-          title = title.ifEmpty { if (nums.isNotEmpty()) "Item ${nums.first()}" else "Coupon Book Deal" },
+          title = cleanTitle.ifEmpty { if (nums.isNotEmpty()) "Item ${nums.first()}" else "Coupon Book Deal" },
+          rawTitle = rawTitle,
           itemNumbers = nums,
           variableItems = variable || nums.isEmpty(),
           keywords = keywords,

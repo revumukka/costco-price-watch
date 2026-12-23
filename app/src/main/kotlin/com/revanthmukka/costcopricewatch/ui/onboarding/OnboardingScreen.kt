@@ -117,7 +117,7 @@ fun OnboardingScreen(
       Box(Modifier.fillMaxWidth().padding(Spacing.xl), contentAlignment = Alignment.Center) {
         val last = pager.currentPage == pages.lastIndex
         Button(
-          modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp),
+          modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
           onClick = {
             if (!last) {
               scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }

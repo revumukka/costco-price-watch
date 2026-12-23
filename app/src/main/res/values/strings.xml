@@ -210,6 +210,11 @@
     <string name="notif_receipts_title">Sync your Costco receipts</string>
     <string name="notif_receipts_body">It\'s been a while. Import your latest receipts so new purchases get matched.</string>
 
+    <!-- Coupon sheet -->
+    <string name="coupon_text_label">Coupon text</string>
+    <string name="coupon_text_help">Read from the coupon scan on your phone. Check the image if something looks off.</string>
+    <string name="action_open_scan">Open coupon image</string>
+
     <!-- Keyboard shortcuts helper -->
     <string name="shortcut_refresh">Sync deals</string>
     <string name="shortcut_search">Search deals</string>

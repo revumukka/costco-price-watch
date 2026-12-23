@@ -50,9 +50,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.window.core.layout.WindowSizeClass
 import com.revanthmukka.costcopricewatch.R
 import com.revanthmukka.costcopricewatch.data.db.ReceiptItemEntity
 import com.revanthmukka.costcopricewatch.data.db.ReceiptSummary
@@ -108,7 +111,16 @@ fun ReceiptsScreen(
   val list by viewModel.list.collectAsStateWithLifecycle()
   val detail by viewModel.detail.collectAsStateWithLifecycle()
   val importing by viewModel.importing.collectAsStateWithLifecycle()
-  val navigator = rememberListDetailPaneScaffoldNavigator<Long>()
+  // Two panes from medium widths (the Fold inner screen is about 700 dp wide), one pane on compact windows.
+  val adaptiveInfo = currentWindowAdaptiveInfoV2()
+  val baseDirective = calculatePaneScaffoldDirective(adaptiveInfo)
+  val directive =
+    if (adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)) {
+      baseDirective.copy(maxHorizontalPartitions = 2, horizontalPartitionSpacerSize = Spacing.xl)
+    } else {
+      baseDirective
+    }
+  val navigator = rememberListDetailPaneScaffoldNavigator<Long>(scaffoldDirective = directive)
   val scope = rememberCoroutineScope()
   val selected = navigator.currentDestination?.contentKey
   val singlePane = navigator.scaffoldDirective.maxHorizontalPartitions == 1
@@ -182,7 +194,7 @@ fun ReceiptsScreen(
             onOpenSync = onOpenSync,
             onImport = openPicker,
             dropHover = dropHover,
-            dropModifier =
+            modifier =
               Modifier.dragAndDropTarget(
                 shouldStartDragAndDrop = { e ->
                   e.mimeTypes().any { it == "application/json" || it.startsWith("text/") || it == "application/octet-stream" }
@@ -258,12 +270,12 @@ private fun ReceiptListPane(
   onAddReceipt: () -> Unit,
   sharedScope: SharedTransitionScope?,
   visibilityScope: AnimatedVisibilityScope,
+  modifier: Modifier = Modifier,
   dropHover: Boolean = false,
-  dropModifier: Modifier = Modifier,
 ) {
   Scaffold(
     modifier =
-      dropModifier.then(
+      modifier.then(
         if (dropHover) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large) else Modifier,
       ),
     snackbarHost = { SnackbarHost(snackbar) },

@@ -31,6 +31,7 @@ data class NewDeal(
   val notes: String = "",
   val matchMode: MatchMode = MatchMode.EXACT,
   val keywords: List<String> = emptyList(),
+  val ocrText: String = "",
 )
 
 @Singleton
@@ -116,6 +117,7 @@ class DealRepository
             matchKeywords = keywordStr,
             dedupKey = key,
             fetchedAt = now,
+            ocrText = deal.ocrText.trim().take(1_000),
           ),
         )
       } else {
@@ -125,6 +127,7 @@ class DealRepository
             sourceUrl = deal.sourceUrl.trim().ifEmpty { existing.sourceUrl },
             notes = deal.notes.trim().ifEmpty { existing.notes }.take(500),
             quantityLimit = deal.quantityLimit ?: existing.quantityLimit,
+            ocrText = deal.ocrText.trim().ifEmpty { existing.ocrText }.take(1_000),
             fetchedAt = now,
           ),
         )

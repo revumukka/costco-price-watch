@@ -83,6 +83,8 @@ data class DealEntity(
   val matchKeywords: String,
   val dedupKey: String,
   val fetchedAt: Instant,
+  /** Full OCR text of the coupon card (the display title is a cleaned version of it). */
+  val ocrText: String = "",
 )
 
 @Entity(

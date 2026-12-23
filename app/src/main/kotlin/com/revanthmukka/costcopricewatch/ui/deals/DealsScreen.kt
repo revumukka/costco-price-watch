@@ -80,6 +80,7 @@ import com.revanthmukka.costcopricewatch.domain.MatchMode
 import com.revanthmukka.costcopricewatch.domain.Money
 import com.revanthmukka.costcopricewatch.domain.PromoType
 import com.revanthmukka.costcopricewatch.domain.normalizeItemNumber
+import com.revanthmukka.costcopricewatch.ui.common.CouponSheet
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
 import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.Pill
@@ -159,7 +160,7 @@ fun DealsScreen(
             placeholder = { Text(stringResource(R.string.search_deals)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.fillMaxWidth().widthIn(max = Spacing.contentMaxWidth).focusRequester(searchFocus),
+            modifier = Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth().focusRequester(searchFocus),
           )
           Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(vertical = Spacing.sm),
@@ -251,6 +252,17 @@ private fun DealCard(
   modifier: Modifier = Modifier,
 ) {
   val expired = deal.promoEnd?.isBefore(today) == true
+  var showCoupon by rememberSaveable { mutableStateOf(false) }
+  if (showCoupon) {
+    CouponSheet(
+      title = deal.itemName.ifBlank { "Item ${deal.itemNumber}" },
+      details = "${DealSources.label(deal.source)} · ${deal.promoStart.compact()} – ${deal.promoEnd?.pretty() ?: "?"}",
+      ocrText = deal.ocrText,
+      sourceUrl = deal.sourceUrl,
+      onOpenUrl = { onOpen() },
+      onDismiss = { showCoupon = false },
+    )
+  }
   OutlinedCard(modifier = modifier.fillMaxWidth()) {
     Column(Modifier.padding(Spacing.lg)) {
       Row(verticalAlignment = Alignment.Top) {
@@ -284,7 +296,7 @@ private fun DealCard(
       }
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         if (deal.sourceUrl.isNotBlank()) {
-          TextButton(onClick = onOpen) {
+          TextButton(onClick = { if (deal.ocrText.isNotBlank()) showCoupon = true else onOpen() }) {
             Icon(Icons.Outlined.ImageSearch, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(Spacing.xs))
             Text(stringResource(R.string.action_view_source))

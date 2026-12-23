@@ -2,6 +2,7 @@ package com.revanthmukka.costcopricewatch.domain
 
 import com.revanthmukka.costcopricewatch.domain.coupon.CostcoInsiderFeed
 import com.revanthmukka.costcopricewatch.domain.coupon.CouponCardParser
+import com.revanthmukka.costcopricewatch.domain.coupon.CouponTitleCleaner
 import com.revanthmukka.costcopricewatch.domain.coupon.OcrWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,6 +87,42 @@ class CouponCardParserTest {
     assertEquals(450L, CouponCardParser.extractAmountCents("$4.50?"))
     assertNull(CouponCardParser.extractAmountCents("$0.25"))
     assertNull(CouponCardParser.extractAmountCents("OFF"))
+  }
+
+  @Test
+  fun `badge leftovers are stripped from titles`() {
+    val words =
+      listOf(
+        w("SAVE", 100, 200),
+        w("$2*", 270, 205, 80),
+        w("$2*", 100, 230, 80),
+        w("3", 200, 230, 30),
+        w("PACK", 250, 230),
+        w("Oral-B", 420, 230),
+        w("Item", 100, 400, 80),
+        w("1896208", 200, 400),
+      )
+    val card = CouponCardParser.parse(words, 2550, 3300, 2026).single()
+    assertEquals("3 PACK Oral-B", card.title)
+    assertEquals(200L, card.discountCents)
+  }
+
+  @Test
+  fun `noisy ocr titles are cleaned for display`() {
+    assertEquals(
+      "Dawn Platinum Advanced Power Dishwashing Liquid Fresh Rain",
+      CouponTitleCleaner.clean("$2 Dawn Platinum Advanced Power 90 ani sza Dishwashing Liquid DAWN. Fresh Rain Scent, 90"),
+    )
+    val oralB = CouponTitleCleaner.clean("$2* 3 PACK Oral-B 3x625 CT1875 Swabs Deep Q-tips 9t Cotton CrossAction Swabs Replacement")
+    assertTrue(oralB.startsWith("3 PACK Oral-B"))
+    assertTrue(oralB.length <= CouponTitleCleaner.MAX_LENGTH)
+    assertEquals(1, Regex("Swabs").findAll(oralB).count())
+    assertEquals("Huggies Diapers", CouponTitleCleaner.clean("SAVE $10* Huggies Diapers"))
+    assertEquals("", CouponTitleCleaner.clean("$5 | ® ab"))
+    assertEquals(
+      "Tropical Fields Organic Crispy Coconut Rolls 11 ct",
+      CouponTitleCleaner.clean("${'$'}A70 Tropical Fields Organic Crispy Coconut Rolls 11 ct"),
+    )
   }
 
   @Test

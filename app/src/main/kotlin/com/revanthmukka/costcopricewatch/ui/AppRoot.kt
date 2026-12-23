@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.History
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -109,7 +111,14 @@ fun AppNavigationShell(
           selected = selected == tl,
           onClick = { onSelect(tl) },
           icon = { Icon(tl.icon, contentDescription = null) },
-          label = { Text(stringResource(tl.label)) },
+          label = {
+            // Single line that shrinks in very narrow bars (pop-up view, split screen) instead of wrapping.
+            Text(
+              stringResource(tl.label),
+              maxLines = 1,
+              autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
+            )
+          },
         )
       }
     },

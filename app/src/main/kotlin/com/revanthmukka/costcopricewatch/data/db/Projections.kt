@@ -41,6 +41,7 @@ data class AdjustmentRow(
   val promoType: PromoType,
   val discountCents: Long?,
   val promoPriceCents: Long?,
+  val dealOcrText: String = "",
 )
 
 data class ReceiptSummary(

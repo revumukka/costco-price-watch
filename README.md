@@ -33,7 +33,7 @@ Screenshots are rendered on the JVM by Robolectric + Roborazzi from the real Com
 - **On-device deal sync**: reads the Costco Insider RSS feed, picks the current coupon book
   posts and the latest weekly coupons, downloads each coupon page image and runs Google ML Kit
   text recognition **on the phone** to extract "SAVE $X" cards, item numbers, "Item numbers vary"
-  cards, quantity limits and validity dates. Each page is OCR'd once.
+  cards, quantity limits and validity dates. Each page is OCR'd once. Noisy OCR titles are cleaned up for display, and the full coupon text plus the original scan are one tap away.
 - **Matching engine** with exact cents math: exact item numbers, name matching for
   "Item numbers vary" cards, corroborated item-number prefix matches, quantity limits, instant
   savings already taken, and promo/adjustment window overlap.
@@ -71,8 +71,16 @@ Built against Google Play's adaptive app quality guidelines (Tier 2 "optimized",
 How this is verified: Robolectric tests render the real navigation shell and screens at compact,
 tiny (pop-up), medium, expanded and large window sizes and assert the navigation type and grid
 layout; `DeviceConfigurationOverride.ForcedSize` tests check grid reflow; a state restoration test
-recreates the UI and confirms typed form input survives; Android Lint (which includes the
-large-screen checks such as locked orientation) runs with warnings as errors.
+recreates the UI and confirms onboarding progress survives; a tabletop test checks the split above
+and below the hinge; Android Lint (which includes the large-screen checks such as locked
+orientation) runs with warnings as errors. On a foldable emulator (7.6 inch class, Android 16) the
+app was checked folded, unfolded, half-open in book posture, rotated, and shrunk to a 320 x 400 dp
+window: the process never restarted, the search text, selected receipt and costco.com sign-in page
+stayed put, and the grid split around the hinge.
+
+| Book posture | Receipts list-detail | Pop-up size window | Tabletop (test render) |
+| --- | --- | --- | --- |
+| ![Book posture](docs/screenshots/emulator-book-posture.png) | ![List-detail](docs/screenshots/emulator-inner-receipts-list-detail.png) | ![Pop-up](docs/screenshots/emulator-popup-320x400dp.png) | ![Tabletop](docs/screenshots/tabletop.png) |
 
 ## Install the APK on a Galaxy Z Fold
 

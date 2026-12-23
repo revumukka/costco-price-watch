@@ -216,6 +216,7 @@ class DealSyncService
             quantityLimit = quantityLimit,
             sourceUrl = pageUrl,
             notes = "Auto-extracted via coupon OCR",
+            ocrText = rawTitle,
           )
         }
       } else if (keywords.isNotEmpty()) {
@@ -232,6 +233,7 @@ class DealSyncService
             quantityLimit = quantityLimit,
             sourceUrl = pageUrl,
             notes = "Auto-extracted (Item numbers vary, verify scan)",
+            ocrText = rawTitle,
             matchMode = MatchMode.KEYWORD,
             keywords = keywords,
           ),

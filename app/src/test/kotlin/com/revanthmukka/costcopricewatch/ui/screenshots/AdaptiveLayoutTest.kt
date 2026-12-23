@@ -26,6 +26,7 @@ import com.revanthmukka.costcopricewatch.domain.PromoType
 import com.revanthmukka.costcopricewatch.ui.AppNavigationShell
 import com.revanthmukka.costcopricewatch.ui.TopLevel
 import com.revanthmukka.costcopricewatch.ui.adjustments.AdjustmentGrid
+import com.revanthmukka.costcopricewatch.ui.adjustments.AdjustmentsBody
 import com.revanthmukka.costcopricewatch.ui.adjustments.AdjustmentsUiState
 import com.revanthmukka.costcopricewatch.ui.onboarding.OnboardingScreen
 import com.revanthmukka.costcopricewatch.ui.theme.CostcoPriceWatchTheme
@@ -187,6 +188,22 @@ class AdaptiveLayoutTest {
     val first = compose.onNodeWithText("HUGGIES PLUS SZ4").getUnclippedBoundsInRoot()
     val second = compose.onNodeWithText("KS MAPLE SYRUP").getUnclippedBoundsInRoot()
     assertTrue(second.top > first.bottom)
+  }
+
+  @Test
+  @Config(qualifiers = "w884dp-h673dp-xhdpi")
+  fun tabletop_posture_puts_total_above_the_hinge_and_list_below() {
+    compose.setContent {
+      CostcoPriceWatchTheme(darkTheme = false) {
+        AdjustmentsBody(state, tabletop = true, {}, {}, {}, {}, {}, {})
+      }
+    }
+    val root = rootBounds()
+    val total = compose.onNodeWithText("Ready to claim").getUnclippedBoundsInRoot()
+    val firstCard = compose.onNodeWithText("HUGGIES PLUS SZ4").getUnclippedBoundsInRoot()
+    assertTrue("total should be in the top half", total.bottom < root.bottom / 2)
+    assertTrue("cards should start in the bottom half", firstCard.top > root.bottom / 2)
+    compose.onRoot().captureRoboImage("../docs/screenshots/tabletop.png")
   }
 
   @Test
