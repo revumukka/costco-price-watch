@@ -138,6 +138,18 @@ deals and matching, and reminds you to sync receipts if it has been a while.
 - **Session expired**: sign in again in the sync screen, then tap Import receipts.
 - **Still stuck**: you can always import a receipts `.json` file from the Receipts tab.
 
+## Troubleshooting deal sync
+
+- **"CostcoInsider is temporarily blocking automated downloads from this network"**: the coupon site's
+  CDN refused a download (for example HTTP 403 on some mobile networks). Since 1.0.2 the app reads the
+  coupon page list straight from the RSS feed instead of opening each post page, identifies itself
+  honestly (`CostcoPriceWatch/<version>`), downloads at most two scans at a time, revalidates the feed
+  with ETag and If-Modified-Since, and never downloads a scanned page twice. When it is still refused it
+  stops for that run, keeps every deal it already has, honors Retry-After (otherwise waits about three
+  hours), and tries again later. It never tries to get around a block or a challenge. Tap **Details**
+  under the status line to see which URL and HTTP code were involved. Switching from mobile data to
+  Wi-Fi (or the other way) often helps.
+
 ## Privacy
 
 - Everything (receipts, deals, history, settings) is stored **only on your phone** in a local
@@ -193,6 +205,8 @@ commit keystores or passwords; `.gitignore` blocks them.
   marked "verify" and link to the coupon image.
 - Pages whose validity dates cannot be read are retried on the next sync and are never saved
   with made-up dates.
+- Deal sync depends on Costco Insider allowing the download of its feed and coupon images. If its CDN
+  blocks a network, deal sync pauses and retries later; manual deals and receipts keep working.
 
 ## License
 

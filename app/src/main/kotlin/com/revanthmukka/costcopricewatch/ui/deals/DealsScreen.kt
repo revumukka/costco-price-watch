@@ -85,6 +85,7 @@ import com.revanthmukka.costcopricewatch.ui.common.EmptyState
 import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.Pill
 import com.revanthmukka.costcopricewatch.ui.common.Shortcut
+import com.revanthmukka.costcopricewatch.ui.common.SyncStatusText
 import com.revanthmukka.costcopricewatch.ui.common.compact
 import com.revanthmukka.costcopricewatch.ui.common.pretty
 import com.revanthmukka.costcopricewatch.ui.common.rememberHingeAwareGrid
@@ -239,7 +240,7 @@ private fun SyncStatusLine(state: DealsUiState) {
       Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
       Spacer(Modifier.width(Spacing.xs))
     }
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    SyncStatusText(summary = text, details = if (at == null) "" else state.status.lastDealSyncDetails)
   }
 }
 

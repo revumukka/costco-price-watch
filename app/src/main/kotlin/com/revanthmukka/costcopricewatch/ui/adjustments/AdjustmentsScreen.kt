@@ -106,6 +106,7 @@ import com.revanthmukka.costcopricewatch.ui.common.EmptyState
 import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.Pill
 import com.revanthmukka.costcopricewatch.ui.common.Shortcut
+import com.revanthmukka.costcopricewatch.ui.common.SyncStatusText
 import com.revanthmukka.costcopricewatch.ui.common.compact
 import com.revanthmukka.costcopricewatch.ui.common.rememberHingeAwareGrid
 import com.revanthmukka.costcopricewatch.ui.theme.AppTheme
@@ -293,10 +294,9 @@ internal fun AdjustmentGrid(
     }
     if (state.syncStatus.lastDealSyncMessage.isNotEmpty()) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "status") {
-        Text(
-          text = stringResource(R.string.last_deal_sync, state.syncStatus.lastDealSyncMessage),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        SyncStatusText(
+          summary = stringResource(R.string.last_deal_sync, state.syncStatus.lastDealSyncMessage),
+          details = state.syncStatus.lastDealSyncDetails,
           modifier = Modifier.padding(top = Spacing.sm),
         )
       }

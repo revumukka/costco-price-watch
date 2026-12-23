@@ -2,7 +2,10 @@ package com.revanthmukka.costcopricewatch.data.repo
 
 import android.util.Log
 import com.revanthmukka.costcopricewatch.data.db.CouponPageEntity
+import com.revanthmukka.costcopricewatch.data.net.BlockedException
+import com.revanthmukka.costcopricewatch.data.net.Expect
 import com.revanthmukka.costcopricewatch.data.net.HttpFetcher
+import com.revanthmukka.costcopricewatch.data.net.PoliteDownloader
 import com.revanthmukka.costcopricewatch.data.ocr.CouponOcr
 import com.revanthmukka.costcopricewatch.data.settings.SettingsRepository
 import com.revanthmukka.costcopricewatch.domain.DateRange
@@ -16,7 +19,6 @@ import com.revanthmukka.costcopricewatch.domain.coupon.RawCouponCard
 import com.revanthmukka.costcopricewatch.domain.match.MatchPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,6 +37,10 @@ data class DealSyncResult(
   val dealsSaved: Int = 0,
   val pagesDeferred: Int = 0,
   val plan: MatchPlan? = null,
+  /** URLs, HTTP codes and other specifics, shown behind a Details expander. */
+  val details: String = "",
+  /** Set when the coupon site refused automated downloads; no deal downloads before this time. */
+  val backoffUntil: Instant? = null,
 )
 
 /**
@@ -54,16 +60,28 @@ class DealSyncService
     private val clock: Clock,
   ) {
     private val mutex = Mutex()
+    private val downloader = PoliteDownloader(concurrency = 2, pauseMs = PAGE_DELAY_MS)
 
     suspend fun sync(): DealSyncResult =
       mutex.withLock {
         val result =
           try {
-            runSync()
+            val backoff = settings.currentStatus().dealBackoffUntil
+            if (backoff != null && Instant.now(clock).isBefore(backoff)) {
+              DealSyncResult(true, BLOCKED_MESSAGE, details = "Paused until $backoff after the site refused downloads.", backoffUntil = backoff)
+            } else {
+              runSync()
+            }
           } catch (e: CancellationException) {
             throw e
+          } catch (e: BlockedException) {
+            blockedResult(e, saved = 0, details = listOf(e.message.orEmpty()))
           } catch (e: IOException) {
-            DealSyncResult(false, "Couldn't reach Costco Insider (${e.message?.take(120)}). Existing deals stay active.")
+            DealSyncResult(
+              false,
+              "Couldn't reach Costco Insider. Existing deals are kept; the app will try again later.",
+              details = e.message?.take(300).orEmpty(),
+            )
           } catch (
             @Suppress("TooGenericExceptionCaught") e: Exception,
           ) {
@@ -71,13 +89,29 @@ class DealSyncService
             DealSyncResult(false, "Deal sync failed: ${e.javaClass.simpleName} ${e.message?.take(120).orEmpty()}")
           }
         val plan = runCatching { matching.recompute() }.getOrNull()
-        settings.recordDealSync(result.ok, result.message, Instant.now(clock))
+        settings.recordDealSync(result.ok, result.message, Instant.now(clock), result.details, result.backoffUntil)
         result.copy(plan = plan)
       }
 
+    private fun blockedResult(
+      e: BlockedException,
+      saved: Int,
+      details: List<String>,
+    ): DealSyncResult {
+      val wait = (e.retryAfterSeconds ?: DEFAULT_BACKOFF_S).coerceIn(MIN_BACKOFF_S, MAX_BACKOFF_S)
+      val message = if (saved > 0) "$BLOCKED_MESSAGE Saved $saved new deal(s) before that." else BLOCKED_MESSAGE
+      return DealSyncResult(
+        ok = true,
+        message = message,
+        dealsSaved = saved,
+        details = (details + "Refused: HTTP ${e.code} from ${e.host}. Next try after ${wait / 60} min.").joinToString("\n"),
+        backoffUntil = Instant.now(clock).plusSeconds(wait),
+      )
+    }
+
     private suspend fun runSync(): DealSyncResult {
       val today = LocalDate.now(clock)
-      val xml = http.text(CostcoInsiderFeed.FEED_URL)
+      val xml = http.text(CostcoInsiderFeed.FEED_URL) // conditional GET via the HTTP cache (ETag / Last-Modified)
       val posts = withContext(Dispatchers.Default) { CostcoInsiderFeed.parseFeed(xml) }
 
       var saved = 0
@@ -106,6 +140,7 @@ class DealSyncService
       var scanned = 0
       var cached = 0
       var deferred = 0
+      var failed = 0
       val notes = mutableListOf<String>()
       for (post in CostcoInsiderFeed.selectPostsToScan(posts, today)) {
         try {
@@ -114,18 +149,24 @@ class DealSyncService
           cached += r.cached
           deferred += r.deferred
           saved += r.saved
+          failed += r.failed.size
+          r.failed.forEach { notes += "${post.title.take(40)}: couldn't download $it" }
+          // Stop talking to the site for this run as soon as it refuses a download.
+          r.blocked?.let { return blockedResult(it, saved, notes + "${post.title.take(40)}: ${it.message}") }
+        } catch (e: BlockedException) {
+          return blockedResult(e, saved, notes + "${post.title.take(40)}: ${e.message}")
         } catch (e: IOException) {
-          notes += "${post.title.take(40)}: ${e.message?.take(80)}"
+          notes += "${post.title.take(40)}: ${e.message?.take(160)}"
         }
       }
       val msg =
         buildString {
           append("Scanned $scanned new page(s) ($cached cached), saved $saved deal(s).")
           if (deferred > 0) append(" $deferred page(s) had no readable dates and will be retried.")
+          if (failed > 0 || notes.isNotEmpty()) append(" Some pages couldn't be downloaded and will be retried.")
           if (posts.isEmpty()) append(" No coupon posts in the feed right now.")
-          if (notes.isNotEmpty()) append(" Issues: ").append(notes.joinToString("; "))
         }
-      return DealSyncResult(true, msg, scanned, cached, saved, deferred)
+      return DealSyncResult(true, msg, scanned, cached, saved, deferred, details = notes.joinToString("\n"))
     }
 
     private data class PostScan(
@@ -133,6 +174,8 @@ class DealSyncService
       val cached: Int,
       val deferred: Int,
       val saved: Int,
+      val blocked: BlockedException? = null,
+      val failed: List<String> = emptyList(),
     )
 
     private data class ScannedPage(
@@ -143,14 +186,18 @@ class DealSyncService
     )
 
     private suspend fun scanPost(post: FeedPost): PostScan {
-      val html = http.text(post.link)
-      val pageUrls = CostcoInsiderFeed.discoverCouponPageImages(html, post.link).take(MAX_PAGES_PER_POST)
+      // Feed first: content:encoded already lists the scans. The post page is only a fallback.
+      val discovered =
+        post.imageUrls.ifEmpty {
+          CostcoInsiderFeed.discoverCouponPageImages(http.text(post.link), post.link)
+        }
+      val pageUrls = discovered.take(MAX_PAGES_PER_POST)
       val already = deals.scannedPages(post.link)
       val todo = pageUrls.filter { it !in already }
+      val batch = downloader.download(todo) { url -> http.bytes(url, expect = Expect.IMAGE) }
       val pages = mutableListOf<ScannedPage>()
-      for ((idx, url) in todo.withIndex()) {
+      for ((url, bytes) in batch.downloaded) {
         try {
-          val bytes = http.bytes(url)
           val page = ocr.recognize(bytes) ?: continue
           val pageRange = CouponDates.findRange(page.fullText)
           val refYear = (pageRange ?: post.range)?.end?.year
@@ -164,7 +211,6 @@ class DealSyncService
         ) {
           Log.w(TAG, "OCR failed for $url", e)
         }
-        if (idx + 1 < todo.size) delay(PAGE_DELAY_MS)
       }
 
       // If a page has no readable range, use the most common range on other pages of this post.
@@ -194,7 +240,15 @@ class DealSyncService
           }
         saved += deals.savePage(pageRow, dealsForPage)
       }
-      return PostScan(scanned = pages.size - deferred, cached = already.size, deferred = deferred, saved = saved)
+      // Pages that failed to download (or were skipped after a refusal) were never saved, so they stay unscanned.
+      return PostScan(
+        scanned = pages.size - deferred,
+        cached = already.size,
+        deferred = deferred,
+        saved = saved,
+        blocked = batch.blocked,
+        failed = batch.failed,
+      )
     }
 
     private fun RawCouponCard.toDeals(
@@ -245,6 +299,12 @@ class DealSyncService
     private companion object {
       const val TAG = "DealSync"
       const val MAX_PAGES_PER_POST = 24
-      const val PAGE_DELAY_MS = 200L
+      const val PAGE_DELAY_MS = 300L
+      const val DEFAULT_BACKOFF_S = 3L * 60 * 60
+      const val MIN_BACKOFF_S = 15L * 60
+      const val MAX_BACKOFF_S = 12L * 60 * 60
+      const val BLOCKED_MESSAGE =
+        "CostcoInsider is temporarily blocking automated downloads from this network. " +
+          "Existing deals are kept; the app will try again later."
     }
   }

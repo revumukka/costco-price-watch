@@ -15,6 +15,12 @@ data class FeedPost(
   val range: DateRange?,
   val source: String,
   val textDeals: List<TextDeal>,
+  /**
+   * Full-resolution coupon page scans found in the feed item's content:encoded HTML. When this is
+   * non-empty the post page itself never needs to be downloaded.
+   */
+  val imageUrls: List<String> = emptyList(),
+  val published: LocalDate? = null,
 ) {
   val isCouponBook: Boolean get() = title.lowercase().contains("coupon book")
 }
@@ -36,6 +42,9 @@ object CostcoInsiderFeed {
   private val titleKeywords = listOf("coupon", "hot buy", "instant savings", "member-only", "savings")
   private val slugStop = setOf("costco", "coupon", "book", "coupons", "the", "a")
 
+  /** Site chrome and coupon book covers (a cover has no coupons, so OCR would be wasted). */
+  private val skipWords = listOf("logo", "banner", "avatar", "icon", "-cover")
+
   private val dealOffRe =
     Regex(
       """^\s*#?(\d{5,8})\b[\s,:\-–|]+([^$\n]*?)\s*(?:[-–:|,]|\s)+\$?(\d{1,5}(?:\.\d{1,2})?)\s*OFF\b""",
@@ -54,14 +63,49 @@ object CostcoInsiderFeed {
       val desc = item.selectFirst("description")?.text().orEmpty()
       val encoded = item.getElementsByTag("content:encoded").firstOrNull()?.text().orEmpty()
       val plain = htmlToText("$title\n$desc\n$encoded")
+      val published = item.selectFirst("pubDate")?.text()?.let(::parsePubDate)
       val source =
         when {
           titleL.contains("hot buy") -> DealSources.HOT_BUYS
           titleL.contains("coupon book") -> DealSources.COUPON_BOOK
           else -> DealSources.WEEKLY
         }
-      FeedPost(title, link, CouponDates.findRange(plain), source, parseTextDeals(plain))
+      FeedPost(
+        title = title,
+        link = link,
+        range = postRange(plain, title, published),
+        source = source,
+        textDeals = parseTextDeals(plain),
+        imageUrls = if (encoded.isBlank()) emptyList() else discoverCouponPageImages(encoded, link),
+        published = published,
+      )
     }
+  }
+
+  private val ordinal = Regex("""(\d)(?:st|nd|rd|th)\b""", RegexOption.IGNORE_CASE)
+  private val titleYear = Regex("""\b(20\d{2})\b""")
+
+  /** RSS pubDate, e.g. "Wed, 16 Dec 2026 07:42:05 +0000". */
+  internal fun parsePubDate(raw: String): LocalDate? =
+    runCatching { java.time.ZonedDateTime.parse(raw.trim(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toLocalDate() }
+      .getOrNull()
+
+  /**
+   * Post-level date range. Uses a fully dated range when the text has one; otherwise reads prose like
+   * "This months coupons run from December 21st through January 18th" and picks the year that puts
+   * the start closest to when the post was published (or the year in the title).
+   */
+  internal fun postRange(
+    plain: String,
+    title: String,
+    published: LocalDate?,
+  ): DateRange? {
+    CouponDates.findRange(plain)?.let { return it }
+    val text = ordinal.replace(plain, "$1")
+    val anchor = published ?: titleYear.find(title)?.groupValues?.get(1)?.toInt()?.let { LocalDate.of(it, 1, 1) } ?: return null
+    return (anchor.year - 1..anchor.year + 1)
+      .mapNotNull { CouponDates.findRangeWithoutYear(text, it) }
+      .minByOrNull { kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(anchor, it.start)) }
   }
 
   fun htmlToText(html: String): String {
@@ -102,7 +146,10 @@ object CostcoInsiderFeed {
     return books + weekly
   }
 
-  /** Extract unique full-resolution coupon page scan URLs from a post page. */
+  /**
+   * Extract unique full-resolution coupon page scan URLs from post HTML: either the feed item's
+   * content:encoded (preferred, no extra request) or, as a fallback, the post page.
+   */
   fun discoverCouponPageImages(
     postHtml: String,
     postUrl: String,
@@ -122,7 +169,7 @@ object CostcoInsiderFeed {
       if (!path.contains("/wp-content/uploads/") || !imageExt.containsMatchIn(path)) continue
       val fname = path.substringAfterLast('/').lowercase()
       if (tokens.isNotEmpty() && tokens.count { fname.contains(it) } < needed) continue
-      if (listOf("logo", "banner", "avatar", "icon").any { fname.contains(it) }) continue
+      if (skipWords.any { fname.contains(it) }) continue
       urls += wpSizeSuffix.replace(path, "")
     }
     return urls.toList()

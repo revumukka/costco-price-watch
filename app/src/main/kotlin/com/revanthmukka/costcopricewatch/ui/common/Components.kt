@@ -1,11 +1,13 @@
 package com.revanthmukka.costcopricewatch.ui.common
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,19 +20,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.revanthmukka.costcopricewatch.R
 import com.revanthmukka.costcopricewatch.domain.Money
 import com.revanthmukka.costcopricewatch.ui.theme.MoneyTextStyle
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
@@ -135,5 +143,36 @@ fun LabeledValue(
   Column(modifier = modifier.semantics(mergeDescendants = true) {}) {
     Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(value, style = MaterialTheme.typography.bodyMedium.merge(MoneyTextStyle))
+  }
+}
+
+/**
+ * A short, readable sync summary with the technical details (URLs, HTTP codes) folded behind a
+ * Details toggle instead of a raw paragraph.
+ */
+@Composable
+fun SyncStatusText(
+  summary: String,
+  details: String,
+  modifier: Modifier = Modifier,
+) {
+  var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+  Column(modifier) {
+    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (details.isNotBlank()) {
+      TextButton(
+        onClick = { open = !open },
+        contentPadding = PaddingValues(horizontal = 0.dp, vertical = Spacing.xs),
+      ) {
+        Text(stringResource(if (open) R.string.action_hide_details else R.string.action_details))
+      }
+      AnimatedVisibility(open) {
+        Text(
+          details,
+          style = MaterialTheme.typography.bodySmall.merge(MoneyTextStyle),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
   }
 }

@@ -38,6 +38,10 @@ data class SyncStatus(
   val lastDealSyncAt: Instant? = null,
   val lastDealSyncOk: Boolean = true,
   val lastDealSyncMessage: String = "",
+  /** Technical details of the last deal sync (URLs, HTTP codes), shown behind a Details expander. */
+  val lastDealSyncDetails: String = "",
+  /** Deal downloads are paused until this time after the coupon site refused automated downloads. */
+  val dealBackoffUntil: Instant? = null,
   val lastReceiptSyncAt: Instant? = null,
   val lastReceiptSyncMessage: String = "",
   val lastExpiringNotice: String = "",
@@ -65,6 +69,8 @@ class SettingsRepository
       val lastDealSyncAt = longPreferencesKey("last_deal_sync_at")
       val lastDealSyncOk = booleanPreferencesKey("last_deal_sync_ok")
       val lastDealSyncMessage = stringPreferencesKey("last_deal_sync_message")
+      val lastDealSyncDetails = stringPreferencesKey("last_deal_sync_details")
+      val dealBackoffUntil = longPreferencesKey("deal_backoff_until")
       val lastReceiptSyncAt = longPreferencesKey("last_receipt_sync_at")
       val lastReceiptSyncMessage = stringPreferencesKey("last_receipt_sync_message")
       val lastExpiringNotice = stringPreferencesKey("last_expiring_notice")
@@ -94,6 +100,8 @@ class SettingsRepository
           lastDealSyncAt = p[Keys.lastDealSyncAt]?.let(Instant::ofEpochMilli),
           lastDealSyncOk = p[Keys.lastDealSyncOk] ?: true,
           lastDealSyncMessage = p[Keys.lastDealSyncMessage].orEmpty(),
+          lastDealSyncDetails = p[Keys.lastDealSyncDetails].orEmpty(),
+          dealBackoffUntil = p[Keys.dealBackoffUntil]?.let(Instant::ofEpochMilli),
           lastReceiptSyncAt = p[Keys.lastReceiptSyncAt]?.let(Instant::ofEpochMilli),
           lastReceiptSyncMessage = p[Keys.lastReceiptSyncMessage].orEmpty(),
           lastExpiringNotice = p[Keys.lastExpiringNotice].orEmpty(),
@@ -124,11 +132,15 @@ class SettingsRepository
       ok: Boolean,
       message: String,
       at: Instant,
+      details: String = "",
+      backoffUntil: Instant? = null,
     ) {
       context.dataStore.edit {
         it[Keys.lastDealSyncAt] = at.toEpochMilli()
         it[Keys.lastDealSyncOk] = ok
         it[Keys.lastDealSyncMessage] = message.take(500)
+        it[Keys.lastDealSyncDetails] = details.take(2_000)
+        if (backoffUntil != null) it[Keys.dealBackoffUntil] = backoffUntil.toEpochMilli() else it.remove(Keys.dealBackoffUntil)
       }
     }
 

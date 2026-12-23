@@ -43,6 +43,8 @@
     <string name="empty_no_matches_body">New coupon books and weekly deals are checked automatically. When an item you bought drops in price, it shows up here.</string>
     <string name="action_browse_deals">Browse deals</string>
     <string name="last_deal_sync">Last deal sync: %1$s</string>
+    <string name="action_details">Details</string>
+    <string name="action_hide_details">Hide details</string>
     <string name="starts_on">Starts %1$s</string>
     <string name="last_day">Last day</string>
     <plurals name="days_left">
