@@ -82,6 +82,13 @@ stayed put, and the grid split around the hinge.
 | --- | --- | --- | --- |
 | ![Book posture](docs/screenshots/emulator-book-posture.png) | ![List-detail](docs/screenshots/emulator-inner-receipts-list-detail.png) | ![Pop-up](docs/screenshots/emulator-popup-320x400dp.png) | ![Tabletop](docs/screenshots/tabletop.png) |
 
+## Install with Komi Store (recommended)
+
+[Komi Store](https://komistore.app) installs and updates apps straight from GitHub releases.
+Search **costco-price-watch** in Komi Store, or open or share this repository's link
+(`https://github.com/revumukka/costco-price-watch`) with Komi Store, then tap **Install**.
+Komi Store checks for new releases automatically.
+
 ## Install the APK on a Galaxy Z Fold
 
 1. On the phone, open the project's **GitHub Releases** page and download the latest
@@ -189,5 +196,8 @@ commit keystores or passwords; `.gitignore` blocks them.
 
 ## License
 
-Personal project. Costco and Costco Wholesale are trademarks of Costco Wholesale Corporation,
+MIT License, see [LICENSE](LICENSE). Parts of the parsing and matching logic are adapted from
+[Costco Adjust](https://github.com/rmcf1/costco-adjust) (MIT).
+
+Unofficial personal tool, not affiliated with or endorsed by Costco Wholesale. Costco and Costco Wholesale are trademarks of Costco Wholesale Corporation,
 used here only to describe compatibility.
