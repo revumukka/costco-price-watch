@@ -35,8 +35,8 @@ android {
     applicationId = "com.revanthmukka.costcopricewatch"
     minSdk = 29
     targetSdk = 37
-    versionCode = 5
-    versionName = "1.1.1"
+    versionCode = 6
+    versionName = "1.2.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Galaxy Z Fold devices are arm64; x86_64 keeps the APK usable on emulators.
     ndk { abiFilters += listOf("arm64-v8a", "x86_64") }

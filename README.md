@@ -168,6 +168,13 @@ login. Costco Price Watch keeps them apart:
 | --- | --- | --- | --- |
 | ![Adjustments](docs/screenshots/emulator-accounts-adjustments.png) | ![Receipts](docs/screenshots/emulator-accounts-receipts.png) | ![Sync picker](docs/screenshots/emulator-sync-account-picker.png) | ![Settings](docs/screenshots/emulator-settings-accounts.png) |
 
+## Moving to Price Track
+
+Price Track is the multi-store successor (Costco, Best Buy, Target, Home Depot and more), installed as a
+separate app. From 1.2.0, Settings, **Export data for Price Track** writes your receipts, items,
+accounts, claim history and manual deals to a JSON file that Price Track can import. The file is only
+saved where you choose.
+
 ## Troubleshooting Costco sync
 
 - **"You're not signed in yet" while you are clearly signed in**: fixed in 1.0.1. The importer no

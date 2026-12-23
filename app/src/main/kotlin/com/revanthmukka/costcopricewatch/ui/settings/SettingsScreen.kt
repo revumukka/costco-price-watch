@@ -1,6 +1,7 @@
 package com.revanthmukka.costcopricewatch.ui.settings
 
 import android.Manifest
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -49,15 +51,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.revanthmukka.costcopricewatch.BuildConfig
 import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.data.repo.ExportRepository
 import com.revanthmukka.costcopricewatch.data.settings.AppSettings
 import com.revanthmukka.costcopricewatch.data.settings.SettingsRepository
 import com.revanthmukka.costcopricewatch.domain.Money
+import com.revanthmukka.costcopricewatch.domain.export.ExportCodec
 import com.revanthmukka.costcopricewatch.ui.AccountsViewModel
+import com.revanthmukka.costcopricewatch.ui.common.DocumentReader
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
 import com.revanthmukka.costcopricewatch.work.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -68,7 +75,30 @@ class SettingsViewModel
   constructor(
     private val repo: SettingsRepository,
     private val scheduler: SyncScheduler,
+    private val exporter: ExportRepository,
+    private val documents: DocumentReader,
   ) : ViewModel() {
+    private val messages = Channel<String>(Channel.BUFFERED)
+    val messageFlow = messages.receiveAsFlow()
+
+    /** Writes the Price Track export file to [uri] (picked by the user with the system file picker). */
+    fun exportTo(uri: Uri) {
+      viewModelScope.launch {
+        val result =
+          runCatching {
+            val bundle = exporter.buildBundle()
+            documents.writeText(uri, ExportCodec.encode(bundle))
+            bundle
+          }
+        messages.send(
+          result.fold(
+            onSuccess = { "Exported ${it.purchases.size} receipts. Open Price Track and choose Import data." },
+            onFailure = { "Export failed: ${it.message ?: it.javaClass.simpleName}" },
+          ),
+        )
+      }
+    }
+
     val settings: StateFlow<AppSettings?> = repo.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -88,6 +118,11 @@ fun SettingsScreen(
 ) {
   val s by viewModel.settings.collectAsStateWithLifecycle()
   LaunchedEffect(accountsViewModel) { accountsViewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
+  LaunchedEffect(viewModel) { viewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
+  val exportLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+      if (uri != null) viewModel.exportTo(uri)
+    }
   val permission =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       viewModel.update { it.copy(notifications = granted) }
@@ -179,6 +214,13 @@ fun SettingsScreen(
         AccountsSection(accountsViewModel)
         Spacer(Modifier.height(Spacing.sm))
         Text(stringResource(R.string.costco_session_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        Section(stringResource(R.string.settings_data))
+        Text(stringResource(R.string.export_help), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(Spacing.sm))
+        OutlinedButton(onClick = { exportLauncher.launch("costco-price-watch-export-${java.time.LocalDate.now()}.json") }) {
+          Text(stringResource(R.string.action_export_price_track))
+        }
 
         Section(stringResource(R.string.settings_about))
         Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), style = MaterialTheme.typography.bodyMedium)

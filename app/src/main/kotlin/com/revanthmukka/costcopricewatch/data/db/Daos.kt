@@ -89,6 +89,10 @@ interface ReceiptDao {
 
   @Query("SELECT id, accountId, alsoSeenIn FROM receipts WHERE alsoSeenIn != ''")
   suspend fun receiptsSeenElsewhere(): List<ReceiptOwnerRow>
+
+  @Transaction
+  @Query("SELECT * FROM receipts ORDER BY purchaseDate, id")
+  suspend fun allWithItems(): List<ReceiptWithItems>
 }
 
 @Dao

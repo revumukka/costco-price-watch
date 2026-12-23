@@ -290,4 +290,7 @@
         <item quantity="one">Syncs %1$d account</item>
         <item quantity="other">Goes through all %1$d accounts, one after another</item>
     </plurals>
+    <string name="settings_data">Your data</string>
+    <string name="export_help">Moving to Price Track, the multi-store version of this app? Export your receipts, accounts and claim history to a file, then import it in Price Track. The file stays wherever you save it.</string>
+    <string name="action_export_price_track">Export data for Price Track</string>
 </resources>
