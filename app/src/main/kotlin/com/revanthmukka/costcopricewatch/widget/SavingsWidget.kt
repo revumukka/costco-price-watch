@@ -1,24 +1,29 @@
 package com.revanthmukka.costcopricewatch.widget
 
 import android.content.Context
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalSize
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
+import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.semantics.contentDescription
@@ -28,9 +33,11 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.revanthmukka.costcopricewatch.MainActivity
 import com.revanthmukka.costcopricewatch.R
+import com.revanthmukka.costcopricewatch.data.db.AdjustmentRow
 import com.revanthmukka.costcopricewatch.data.repo.AdjustmentRepository
 import com.revanthmukka.costcopricewatch.data.repo.DashboardSummary
 import com.revanthmukka.costcopricewatch.data.settings.SettingsRepository
+import com.revanthmukka.costcopricewatch.domain.AdjustmentStatus
 import com.revanthmukka.costcopricewatch.domain.Money
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -50,8 +57,10 @@ interface WidgetEntryPoint {
   fun settings(): SettingsRepository
 }
 
-/** Home-screen widget: "$ ready to claim", item count and the soonest expiry. */
+/** Home-screen widget: "$ ready to claim", item count and the soonest expiry. Responsive to its size. */
 class SavingsWidget : GlanceAppWidget() {
+  override val sizeMode: SizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM, LARGE))
+
   override suspend fun provideGlance(
     context: Context,
     id: GlanceId,
@@ -59,16 +68,20 @@ class SavingsWidget : GlanceAppWidget() {
     val entry = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
     val today = LocalDate.now()
     val prefs = entry.settings().current()
-    val summary = AdjustmentRepository.summarize(entry.adjustments().currentBestOpen(), today, prefs.expiringSoonDays)
-    provideContent { GlanceTheme { Content(context, summary, today) } }
+    val rows = entry.adjustments().currentBestOpen()
+    val summary = AdjustmentRepository.summarize(rows, today, prefs.expiringSoonDays)
+    val top = rows.filter { it.status == AdjustmentStatus.ELIGIBLE }.sortedBy { it.expiresOn }.take(3)
+    provideContent { GlanceTheme { Content(context, summary, top, today) } }
   }
 
   @androidx.compose.runtime.Composable
   private fun Content(
     context: Context,
     summary: DashboardSummary,
+    top: List<AdjustmentRow>,
     today: LocalDate,
   ) {
+    val size = LocalSize.current
     val amount = Money.format(summary.readyCents)
     val detail =
       when {
@@ -79,33 +92,64 @@ class SavingsWidget : GlanceAppWidget() {
             context.resources.getQuantityString(R.plurals.widget_expires, days.toInt(), days.toInt())
         }
       }
+    val compact = size.width < MEDIUM.width || size.height < MEDIUM.height
     Column(
       modifier =
         GlanceModifier
           .fillMaxSize()
           .background(GlanceTheme.colors.primaryContainer)
           .cornerRadius(24.dp)
-          .padding(16.dp)
+          .padding(if (compact) 10.dp else 16.dp)
           .clickable(actionStartActivity<MainActivity>())
           .semantics { contentDescription = context.getString(R.string.widget_cd, amount, detail) },
       verticalAlignment = Alignment.CenterVertically,
       horizontalAlignment = Alignment.Start,
     ) {
-      Text(
-        text = context.getString(R.string.widget_label),
-        style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 13.sp),
-      )
+      if (!compact) {
+        Text(
+          text = context.getString(R.string.widget_label),
+          style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 13.sp),
+        )
+      }
       Text(
         text = amount,
-        style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 30.sp, fontWeight = FontWeight.Bold),
+        style =
+          TextStyle(
+            color = GlanceTheme.colors.onPrimaryContainer,
+            fontSize = if (compact) 22.sp else 30.sp,
+            fontWeight = FontWeight.Bold,
+          ),
       )
       Spacer(GlanceModifier.height(4.dp))
       Text(
         text = detail,
         style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp),
-        maxLines = 2,
+        maxLines = if (compact) 1 else 2,
       )
+      if (size.height >= LARGE.height && top.isNotEmpty()) {
+        Spacer(GlanceModifier.height(8.dp))
+        top.forEach { row ->
+          Row(GlanceModifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            Text(
+              text = row.description,
+              style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp),
+              maxLines = 1,
+              modifier = GlanceModifier.defaultWeight(),
+            )
+            Text(
+              text = Money.format(row.totalSavingsCents),
+              style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+            )
+          }
+        }
+      }
     }
+  }
+
+  private companion object {
+    val SMALL = DpSize(110.dp, 60.dp)
+    val MEDIUM = DpSize(180.dp, 110.dp)
+    val LARGE = DpSize(250.dp, 200.dp)
   }
 }
 

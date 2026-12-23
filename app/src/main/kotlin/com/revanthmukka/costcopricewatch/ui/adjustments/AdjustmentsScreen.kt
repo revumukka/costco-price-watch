@@ -1,13 +1,15 @@
 package com.revanthmukka.costcopricewatch.ui.adjustments
 
 import android.content.ClipData
+import android.view.View
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -30,6 +31,8 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -53,13 +56,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -86,8 +101,11 @@ import com.revanthmukka.costcopricewatch.domain.Money
 import com.revanthmukka.costcopricewatch.domain.PromoType
 import com.revanthmukka.costcopricewatch.ui.common.AnimatedMoney
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
+import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.Pill
+import com.revanthmukka.costcopricewatch.ui.common.Shortcut
 import com.revanthmukka.costcopricewatch.ui.common.compact
+import com.revanthmukka.costcopricewatch.ui.common.rememberHingeAwareGrid
 import com.revanthmukka.costcopricewatch.ui.theme.AppTheme
 import com.revanthmukka.costcopricewatch.ui.theme.MoneyTextStyle
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
@@ -110,6 +128,9 @@ fun AdjustmentsScreen(
   var adjusting by rememberSaveable { mutableStateOf<Long?>(null) }
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
   val undoLabel = stringResource(R.string.action_undo)
+
+  val shortcuts = LocalShortcuts.current
+  LaunchedEffect(shortcuts) { shortcuts.events.collect { if (it == Shortcut.REFRESH) viewModel.refresh() } }
 
   LaunchedEffect(viewModel) {
     viewModel.eventFlow.collect { event ->
@@ -204,11 +225,12 @@ internal fun AdjustmentGrid(
   onOpenSync: () -> Unit,
   onOpenDeals: () -> Unit,
 ) {
+  val grid = rememberHingeAwareGrid()
   LazyVerticalGrid(
-    columns = GridCells.Adaptive(Spacing.cardMinWidth),
-    modifier = modifier,
-    contentPadding = PaddingValues(Spacing.lg),
-    horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+    columns = grid.cells,
+    modifier = modifier.then(grid.modifier),
+    contentPadding = grid.contentPadding,
+    horizontalArrangement = grid.horizontalArrangement,
     verticalArrangement = Arrangement.spacedBy(Spacing.md),
   ) {
     if (showSummary && (state.receiptCount > 0 || state.rows.isNotEmpty())) {
@@ -322,12 +344,33 @@ fun AdjustmentCard(
   val urgent = row.status == AdjustmentStatus.ELIGIBLE && daysLeft <= expiringSoonDays
   val adjustLabel = stringResource(R.string.action_mark_adjusted)
   val dismissLabel = stringResource(R.string.action_dismiss)
+  var menuOpen by remember { mutableStateOf(false) }
   ElevatedCard(
     modifier =
       modifier
         .fillMaxWidth()
         .animateContentSize()
-        .semantics {
+        // Right-click (mouse / trackpad) or long-press (touch, S Pen) opens the context menu.
+        .pointerInput(row.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent(PointerEventPass.Initial)
+              if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                event.changes.forEach { it.consume() }
+                menuOpen = true
+              }
+            }
+          }
+        }.pointerInput(row.id) { detectTapGestures(onLongPress = { menuOpen = true }) }
+        .onKeyEvent { e ->
+          val isMenuKey = e.key == Key.Menu || (e.key == Key.F10 && e.isShiftPressed)
+          if (e.type == KeyEventType.KeyUp && isMenuKey) {
+            menuOpen = true
+            true
+          } else {
+            false
+          }
+        }.semantics {
           customActions =
             listOf(
               CustomAccessibilityAction(adjustLabel) {
@@ -342,6 +385,34 @@ fun AdjustmentCard(
         },
   ) {
     Column(Modifier.padding(Spacing.lg)) {
+      Box {
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+          DropdownMenuItem(
+            text = { Text(stringResource(R.string.action_copy_item)) },
+            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+            onClick = {
+              menuOpen = false
+              onCopy(row.itemNumber)
+            },
+          )
+          if (row.status == AdjustmentStatus.ELIGIBLE) {
+            DropdownMenuItem(text = { Text(adjustLabel) }, onClick = {
+              menuOpen = false
+              onAdjust()
+            })
+          }
+          DropdownMenuItem(text = { Text(dismissLabel) }, onClick = {
+            menuOpen = false
+            onDismiss()
+          })
+          if (row.sourceUrl.isNotEmpty()) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.action_view_coupon)) }, onClick = {
+              menuOpen = false
+              onOpenUrl(row.sourceUrl)
+            })
+          }
+        }
+      }
       Row(verticalAlignment = Alignment.Top) {
         Text(
           text = row.description,
@@ -369,7 +440,13 @@ fun AdjustmentCard(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
           Modifier
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.action_copy_item)) { onCopy(row.itemNumber) }
+            // Drag the item number out as text (e.g. into Samsung Notes in split screen).
+            .dragAndDropSource { _ ->
+              DragAndDropTransferData(
+                ClipData.newPlainText("Costco item number", row.itemNumber),
+                flags = View.DRAG_FLAG_GLOBAL,
+              )
+            }.clickable(role = Role.Button, onClickLabel = stringResource(R.string.action_copy_item)) { onCopy(row.itemNumber) }
             .padding(vertical = Spacing.xs),
       ) {
         Text("#${row.itemNumber}", style = MaterialTheme.typography.labelLarge.merge(MoneyTextStyle), color = MaterialTheme.colorScheme.primary)

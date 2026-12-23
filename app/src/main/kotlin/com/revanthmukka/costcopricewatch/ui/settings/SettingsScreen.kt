@@ -105,8 +105,9 @@ fun SettingsScreen(
         .padding(padding)
         .verticalScroll(rememberScrollState())
         .padding(horizontal = Spacing.lg),
+      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Column(Modifier.widthIn(max = Spacing.contentMaxWidth)) {
+      Column(Modifier.widthIn(max = Spacing.contentMaxWidth).fillMaxWidth()) {
         Section(stringResource(R.string.settings_matching))
         NumberSetting(
           label = stringResource(R.string.setting_window),

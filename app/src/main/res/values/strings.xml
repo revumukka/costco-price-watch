@@ -210,6 +210,13 @@
     <string name="notif_receipts_title">Sync your Costco receipts</string>
     <string name="notif_receipts_body">It\'s been a while. Import your latest receipts so new purchases get matched.</string>
 
+    <!-- Keyboard shortcuts helper -->
+    <string name="shortcut_refresh">Sync deals</string>
+    <string name="shortcut_search">Search deals</string>
+    <string name="shortcut_new">New deal or receipt</string>
+    <string name="shortcut_import">Import receipts JSON</string>
+    <string name="shortcut_tabs">Switch tabs (Ctrl+1 to Ctrl+5)</string>
+
     <!-- Widget -->
     <string name="widget_label">Ready to claim</string>
     <string name="widget_nothing">No adjustments right now</string>

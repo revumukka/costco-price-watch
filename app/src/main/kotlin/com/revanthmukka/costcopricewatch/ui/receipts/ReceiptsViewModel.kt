@@ -68,11 +68,33 @@ class ReceiptsViewModel
       savedState[KEY_SELECTED] = id
     }
 
-    fun importFile(uri: Uri) {
+    fun importFile(
+      uri: Uri,
+      onRead: () -> Unit = {},
+    ) {
+      viewModelScope.launch {
+        val text =
+          try {
+            reader.readText(uri)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+          ) {
+            messages.send("Import failed: ${e.message ?: e.javaClass.simpleName}")
+            return@launch
+          } finally {
+            onRead()
+          }
+        importText(text)
+      }
+    }
+
+    /** Imports receipts JSON text (picked file, dropped file or dropped text). */
+    fun importText(text: String) {
       viewModelScope.launch {
         _importing.value = true
         try {
-          val text = reader.readText(uri)
           val summary = repo.importJson(text, ReceiptSources.JSON_IMPORT)
           val warning = summary.warnings.firstOrNull()?.let { " $it" }.orEmpty()
           messages.send(summary.message + warning)

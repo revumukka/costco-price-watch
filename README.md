@@ -49,6 +49,31 @@ Screenshots are rendered on the JVM by Robolectric + Roborazzi from the real Com
 - Material 3 with a custom Price Watch palette (or wallpaper-based dynamic color), dark mode,
   edge-to-edge, predictive back, TalkBack labels and large-font support.
 
+## Large screens and foldables
+
+Built against Google Play's adaptive app quality guidelines (Tier 2 "optimized", with Tier 1
+"differentiated" foldable features). Targets API 37.
+
+| Area | What the app does |
+| --- | --- |
+| Orientation and resizing | No orientation lock, no fixed aspect ratio, `resizeableActivity="true"`. Works in portrait and landscape on both screens, in split screen, Samsung pop-up view and free-form windows (tested down to 320 x 400 dp). |
+| Continuity | Folding, unfolding, rotating and resizing never restart the screen: size-related configuration changes are handled in place by Compose, so scroll position, typed text, the costco.com sign-in page and an in-progress sync all stay put. Everything else (theme, language) recreates normally and restores from `ViewModel` + `SavedStateHandle` + `rememberSaveable`. |
+| Window size classes | Bottom navigation bar on compact windows (cover screen, split screen), navigation rail on medium and expanded windows (inner screen), permanent navigation drawer from 1200 dp (Large and Extra-large widths, desktop windows). |
+| Layouts | List-detail for receipts on wide windows; adaptive card grids that add columns instead of stretching; text and forms capped at a readable max width. |
+| Postures | Tabletop (half-open, horizontal hinge): the amount ready to claim sits above the hinge and the list below it. Book posture (vertical separating hinge): grids split into two columns on either side of the hinge, and the list-detail panes avoid it. |
+| Keyboard | Full Tab and arrow-key focus navigation. Ctrl+R sync, Ctrl+F search deals, Ctrl+N new deal or receipt, Ctrl+O import receipts JSON, Ctrl+1 to Ctrl+5 switch tabs, Esc closes dialogs and sheets. Shortcuts are listed in the system shortcut helper (Meta + /). |
+| Mouse, trackpad, S Pen | Hover states on all actionable elements. Right-click (or long-press, or the Menu key) on an adjustment card opens a context menu with Copy item number, Mark adjusted, Dismiss and View coupon. Stylus taps work everywhere; no gesture is touch-only. |
+| Drag and drop | Drop a receipts `.json` file (or JSON text) from My Files or a browser onto the Receipts list to import it. Long-press an item number to drag it out as text, for example into Samsung Notes in split screen. |
+| Multi-window | Supports multiple instances ("Open in new window"). |
+| Edge-to-edge | Draws behind the status and navigation bars and the taskbar with correct insets on both screens; content stays clear of display cutouts. |
+| Widget | Resizable home-screen widget with small, medium and large layouts (the large one lists the top items). |
+
+How this is verified: Robolectric tests render the real navigation shell and screens at compact,
+tiny (pop-up), medium, expanded and large window sizes and assert the navigation type and grid
+layout; `DeviceConfigurationOverride.ForcedSize` tests check grid reflow; a state restoration test
+recreates the UI and confirms typed form input survives; Android Lint (which includes the
+large-screen checks such as locked orientation) runs with warnings as errors.
+
 ## Install the APK on a Galaxy Z Fold
 
 1. On the phone, open the project's **GitHub Releases** page and download the latest

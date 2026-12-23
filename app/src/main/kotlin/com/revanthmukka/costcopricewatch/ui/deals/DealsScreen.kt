@@ -4,7 +4,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,7 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -58,10 +57,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -79,9 +81,12 @@ import com.revanthmukka.costcopricewatch.domain.Money
 import com.revanthmukka.costcopricewatch.domain.PromoType
 import com.revanthmukka.costcopricewatch.domain.normalizeItemNumber
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
+import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.Pill
+import com.revanthmukka.costcopricewatch.ui.common.Shortcut
 import com.revanthmukka.costcopricewatch.ui.common.compact
 import com.revanthmukka.costcopricewatch.ui.common.pretty
+import com.revanthmukka.costcopricewatch.ui.common.rememberHingeAwareGrid
 import com.revanthmukka.costcopricewatch.ui.theme.AppTheme
 import com.revanthmukka.costcopricewatch.ui.theme.MoneyTextStyle
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
@@ -104,6 +109,18 @@ fun DealsScreen(
   val uriHandler = LocalUriHandler.current
 
   LaunchedEffect(viewModel) { viewModel.messageFlow.collect { snackbar.showSnackbar(it) } }
+  val searchFocus = remember { FocusRequester() }
+  val shortcuts = LocalShortcuts.current
+  LaunchedEffect(shortcuts) {
+    shortcuts.events.collect {
+      when (it) {
+        Shortcut.REFRESH -> viewModel.syncNow()
+        Shortcut.SEARCH -> runCatching { searchFocus.requestFocus() }
+        Shortcut.NEW -> adding = true
+        else -> Unit
+      }
+    }
+  }
 
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar) },
@@ -125,11 +142,12 @@ fun DealsScreen(
       }
     },
   ) { padding ->
+    val grid = rememberHingeAwareGrid(bottomPadding = 96.dp)
     LazyVerticalGrid(
-      columns = GridCells.Adaptive(Spacing.cardMinWidth),
-      modifier = Modifier.fillMaxSize().padding(padding),
-      contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, bottom = 96.dp),
-      horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+      columns = grid.cells,
+      modifier = Modifier.fillMaxSize().padding(padding).then(grid.modifier),
+      contentPadding = grid.contentPadding,
+      horizontalArrangement = grid.horizontalArrangement,
       verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "controls") {
@@ -141,7 +159,7 @@ fun DealsScreen(
             placeholder = { Text(stringResource(R.string.search_deals)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().widthIn(max = Spacing.contentMaxWidth).focusRequester(searchFocus),
           )
           Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(vertical = Spacing.sm),

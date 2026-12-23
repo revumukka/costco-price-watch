@@ -25,8 +25,13 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:resizeableActivity="true"
+            android:supportsPictureInPicture="false"
             android:theme="@style/Theme.CostcoPriceWatch.Starting"
             android:windowSoftInputMode="adjustResize">
+            <!-- Samsung / Android 15+ "open in new window": multiple instances are safe (shared Room + DataStore). -->
+            <property
+                android:name="android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI"
+                android:value="true" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

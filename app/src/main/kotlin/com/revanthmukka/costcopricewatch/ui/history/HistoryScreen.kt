@@ -2,12 +2,10 @@ package com.revanthmukka.costcopricewatch.ui.history
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -41,6 +39,7 @@ import com.revanthmukka.costcopricewatch.ui.common.AnimatedMoney
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
 import com.revanthmukka.costcopricewatch.ui.common.Pill
 import com.revanthmukka.costcopricewatch.ui.common.compact
+import com.revanthmukka.costcopricewatch.ui.common.rememberHingeAwareGrid
 import com.revanthmukka.costcopricewatch.ui.theme.AppTheme
 import com.revanthmukka.costcopricewatch.ui.theme.MoneyTextStyle
 import com.revanthmukka.costcopricewatch.ui.theme.Spacing
@@ -94,11 +93,12 @@ fun HistoryScreen(
     snackbarHost = { SnackbarHost(snackbar) },
     topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_history)) }) },
   ) { padding ->
+    val grid = rememberHingeAwareGrid()
     LazyVerticalGrid(
-      columns = GridCells.Adaptive(Spacing.cardMinWidth),
-      modifier = Modifier.fillMaxSize().padding(padding),
-      contentPadding = PaddingValues(Spacing.lg),
-      horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+      columns = grid.cells,
+      modifier = Modifier.fillMaxSize().padding(padding).then(grid.modifier),
+      contentPadding = grid.contentPadding,
+      horizontalArrangement = grid.horizontalArrangement,
       verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "total") {

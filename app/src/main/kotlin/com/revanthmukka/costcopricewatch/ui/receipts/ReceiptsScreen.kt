@@ -1,12 +1,15 @@
 package com.revanthmukka.costcopricewatch.ui.receipts
 
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,11 +59,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -78,7 +86,9 @@ import com.revanthmukka.costcopricewatch.domain.Money
 import com.revanthmukka.costcopricewatch.ui.adjustments.warehouseLabel
 import com.revanthmukka.costcopricewatch.ui.common.EmptyState
 import com.revanthmukka.costcopricewatch.ui.common.LabeledValue
+import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
 import com.revanthmukka.costcopricewatch.ui.common.Pill
+import com.revanthmukka.costcopricewatch.ui.common.Shortcut
 import com.revanthmukka.costcopricewatch.ui.common.pretty
 import com.revanthmukka.costcopricewatch.ui.theme.AppTheme
 import com.revanthmukka.costcopricewatch.ui.theme.MoneyTextStyle
@@ -110,6 +120,52 @@ fun ReceiptsScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) viewModel.importFile(uri)
     }
+  val openPicker = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+  val shortcuts = LocalShortcuts.current
+  LaunchedEffect(shortcuts) {
+    shortcuts.events.collect {
+      when (it) {
+        Shortcut.IMPORT -> openPicker()
+        Shortcut.NEW -> onAddReceipt()
+        else -> Unit
+      }
+    }
+  }
+  val activity = LocalActivity.current
+  var dropHover by remember { mutableStateOf(false) }
+  // Drag a receipts .json file (or JSON text) from My Files / Chrome in split screen onto the list.
+  val dropTarget =
+    remember(viewModel, activity) {
+      object : DragAndDropTarget {
+        override fun onEntered(event: DragAndDropEvent) {
+          dropHover = true
+        }
+
+        override fun onExited(event: DragAndDropEvent) {
+          dropHover = false
+        }
+
+        override fun onEnded(event: DragAndDropEvent) {
+          dropHover = false
+        }
+
+        override fun onDrop(event: DragAndDropEvent): Boolean {
+          dropHover = false
+          val dragEvent = event.toAndroidDragEvent()
+          val item = dragEvent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return false
+          val uri = item.uri
+          return if (uri != null) {
+            val permissions = activity?.requestDragAndDropPermissions(dragEvent)
+            viewModel.importFile(uri) { permissions?.release() }
+            true
+          } else {
+            val text = item.text?.toString() ?: return false
+            viewModel.importText(text)
+            true
+          }
+        }
+      }
+    }
 
   SharedTransitionLayout {
     NavigableListDetailPaneScaffold(
@@ -124,7 +180,15 @@ fun ReceiptsScreen(
             snackbar = snackbar,
             onSelect = { id -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id) } },
             onOpenSync = onOpenSync,
-            onImport = { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+            onImport = openPicker,
+            dropHover = dropHover,
+            dropModifier =
+              Modifier.dragAndDropTarget(
+                shouldStartDragAndDrop = { e ->
+                  e.mimeTypes().any { it == "application/json" || it.startsWith("text/") || it == "application/octet-stream" }
+                },
+                target = dropTarget,
+              ),
             onAddReceipt = onAddReceipt,
             sharedScope = if (singlePane) this@SharedTransitionLayout else null,
             visibilityScope = this,
@@ -194,8 +258,14 @@ private fun ReceiptListPane(
   onAddReceipt: () -> Unit,
   sharedScope: SharedTransitionScope?,
   visibilityScope: AnimatedVisibilityScope,
+  dropHover: Boolean = false,
+  dropModifier: Modifier = Modifier,
 ) {
   Scaffold(
+    modifier =
+      dropModifier.then(
+        if (dropHover) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large) else Modifier,
+      ),
     snackbarHost = { SnackbarHost(snackbar) },
     topBar = {
       TopAppBar(

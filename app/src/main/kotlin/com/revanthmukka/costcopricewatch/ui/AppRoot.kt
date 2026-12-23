@@ -1,7 +1,12 @@
 package com.revanthmukka.costcopricewatch.ui
 
-import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.History
@@ -11,11 +16,12 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -29,8 +35,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.window.core.layout.WindowSizeClass
 import com.revanthmukka.costcopricewatch.R
 import com.revanthmukka.costcopricewatch.ui.adjustments.AdjustmentsScreen
+import com.revanthmukka.costcopricewatch.ui.common.LocalShortcuts
+import com.revanthmukka.costcopricewatch.ui.common.Shortcut
 import com.revanthmukka.costcopricewatch.ui.deals.DealsScreen
 import com.revanthmukka.costcopricewatch.ui.history.HistoryScreen
 import com.revanthmukka.costcopricewatch.ui.receipts.AddReceiptScreen
@@ -54,10 +63,10 @@ import kotlin.reflect.KClass
 
 @Serializable data object AddReceiptRoute
 
-private enum class TopLevel(
+enum class TopLevel(
   val route: Any,
   val routeClass: KClass<*>,
-  @param:StringRes val label: Int,
+  val label: Int,
   val icon: ImageVector,
 ) {
   ADJUSTMENTS(AdjustmentsRoute, AdjustmentsRoute::class, R.string.nav_adjustments, Icons.Outlined.Savings),
@@ -68,37 +77,79 @@ private enum class TopLevel(
 }
 
 /**
- * Adaptive shell: bottom navigation bar on the Fold cover screen, navigation rail on the wide
- * inner screen (NavigationSuiteScaffold picks automatically from the window size class).
+ * Navigation chrome for every window size class (including the newer Large and Extra-large widths):
+ * bottom bar on compact windows (Fold cover screen, split screen, pop-up view) and in tabletop
+ * posture, navigation rail on medium/expanded windows (Fold inner screen), and a permanent
+ * navigation drawer from 1200 dp wide (desktop windows, external displays).
  */
+fun navigationTypeFor(info: WindowAdaptiveInfo): NavigationSuiteType {
+  val size = info.windowSizeClass
+  return when {
+    info.windowPosture.isTabletop -> NavigationSuiteType.NavigationBar
+    size.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_LARGE_LOWER_BOUND) -> NavigationSuiteType.NavigationDrawer
+    size.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND) -> NavigationSuiteType.NavigationRail
+    else -> NavigationSuiteType.NavigationBar
+  }
+}
+
+/** Stateless shell, used by [AppRoot] and by the adaptive layout tests. */
+@Composable
+fun AppNavigationShell(
+  selected: TopLevel?,
+  showNavigation: Boolean,
+  onSelect: (TopLevel) -> Unit,
+  content: @Composable () -> Unit,
+) {
+  val info = currentWindowAdaptiveInfoV2()
+  NavigationSuiteScaffold(
+    layoutType = if (showNavigation) navigationTypeFor(info) else NavigationSuiteType.None,
+    navigationSuiteItems = {
+      TopLevel.entries.forEach { tl ->
+        item(
+          selected = selected == tl,
+          onClick = { onSelect(tl) },
+          icon = { Icon(tl.icon, contentDescription = null) },
+          label = { Text(stringResource(tl.label)) },
+        )
+      }
+    },
+  ) {
+    // Keep content out of display cutouts in landscape (cover screen) without double-padding bars.
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+      content()
+    }
+  }
+}
+
 @Composable
 fun AppRoot() {
   val navController = rememberNavController()
   val snackbar = remember { SnackbarHostState() }
   val backStack by navController.currentBackStackEntryAsState()
   val destination = backStack?.destination
-  val onTopLevel = TopLevel.entries.any { tl -> destination?.hierarchy?.any { it.hasRoute(tl.routeClass) } == true }
-  val adaptiveInfo = currentWindowAdaptiveInfoV2()
-  val layoutType =
-    if (onTopLevel || destination == null) {
-      NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(adaptiveInfo)
-    } else {
-      NavigationSuiteType.None
-    }
+  val selected = TopLevel.entries.firstOrNull { tl -> destination?.hierarchy?.any { it.hasRoute(tl.routeClass) } == true }
+  val shortcuts = LocalShortcuts.current
 
-  NavigationSuiteScaffold(
-    layoutType = layoutType,
-    navigationSuiteItems = {
-      TopLevel.entries.forEach { tl ->
-        val selected = destination?.hierarchy?.any { it.hasRoute(tl.routeClass) } == true
-        item(
-          selected = selected,
-          onClick = { navController.navigateTopLevel(tl.route) },
-          icon = { Icon(tl.icon, contentDescription = null) },
-          label = { Text(stringResource(tl.label)) },
-        )
-      }
-    },
+  // Ctrl+1 ... Ctrl+5 switch tabs from a hardware keyboard.
+  LaunchedEffect(shortcuts) {
+    shortcuts.events.collect { s ->
+      val index =
+        when (s) {
+          Shortcut.TAB_1 -> 0
+          Shortcut.TAB_2 -> 1
+          Shortcut.TAB_3 -> 2
+          Shortcut.TAB_4 -> 3
+          Shortcut.TAB_5 -> 4
+          else -> null
+        }
+      if (index != null) navController.navigateTopLevel(TopLevel.entries[index].route)
+    }
+  }
+
+  AppNavigationShell(
+    selected = selected,
+    showNavigation = selected != null || destination == null,
+    onSelect = { navController.navigateTopLevel(it.route) },
   ) {
     NavHost(navController = navController, startDestination = AdjustmentsRoute, modifier = Modifier.fillMaxSize()) {
       composable<AdjustmentsRoute> {
